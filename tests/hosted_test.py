@@ -22,7 +22,7 @@ def test_director_and_shared_assets(monkeypatch):
         uploads.append((f.read(), opts)) or {'format': 'png', 'bytes': 3}
     ))
     origin = 'https://' + public_host
-    password = token_urlsafe(24)
+    password = token_urlsafe(6)  # exactly 8 characters; minimum hosted password
     data = {'username': 'director', 'password': password}
 
     with TestClient(app, base_url=origin) as owner, TestClient(app, base_url=origin) as other:
@@ -48,6 +48,7 @@ def test_director_and_shared_assets(monkeypatch):
         assert other.get('/api/v1/workspace').status_code == 401
         assert owner.post(auth_path('register'), json=data).status_code == 404
         post('auth/setup', 403, json={**data, 'name': 'Director'})
+        post('auth/setup', 422, json={**data, 'password': 'seven77', 'name': 'Director', 'setup_token': setup_token})
         response = post('auth/setup', json={**data, 'name': 'Director', 'setup_token': setup_token})
         cookie = response.headers['set-cookie'].lower()
         assert 'secure' in cookie and 'httponly' in cookie and 'samesite=strict' in cookie

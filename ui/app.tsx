@@ -50,7 +50,7 @@ function Login({first,needsToken,done}:{first:boolean,needsToken:boolean,done:()
     {first&&<label>Director name · نام کارگردان<input required dir="auto" name="name" autoComplete="name" maxLength={120}/></label>}
     {first&&needsToken&&<label>Setup token · کد راه‌اندازی<input name="setup_token" type="password" required autoComplete="off" maxLength={256}/></label>}
     <label>Username · نام کاربری<input name="username" required dir="auto" minLength={2} maxLength={64} autoComplete="username"/></label>
-    <label>Password · رمز عبور<input type="password" name="password" required minLength={first&&needsToken?12:8} maxLength={128} autoComplete={first?'new-password':'current-password'}/></label>
+    <label>Password · رمز عبور<input type="password" name="password" required minLength={8} maxLength={128} autoComplete={first?'new-password':'current-password'}/></label>
     {err&&<p role="alert" className="error">{err}</p>}
     <Action label={first?'Create studio':'Sign in'} busy={busy} progress={-1}/></form>
   </section></div>

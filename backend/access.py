@@ -91,7 +91,7 @@ def sign(operation:str, data:InitialCredentials,response:Response,s:Session=Depe
             limit_attempts(operation, username)
             require(compare_digest(digest(data.setup_token), digest(setup_token)),
                     'Check your setup token', 403)
-            require(len(data.password)>=12,'Choose a password with at least 12 characters',422)
+            require(len(data.password)>=8,'Choose a password with at least 8 characters',422)
         s.exec(text('SELECT pg_advisory_xact_lock(825001)'))
         require(not s.exec(select(Account)).first(),'Already configured')
         require(data.name.strip(),'Enter your name',422)

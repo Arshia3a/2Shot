@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react'
-import {Plus,Clapperboard,Film,Image as ImageIcon,ChevronRight,X} from 'lucide-react'
+import {Plus,Clapperboard,Film,Image as ImageIcon,ChevronRight,X,CheckSquare,Square,ListVideo} from 'lucide-react'
+import {gridKey,selectGrid,groupSelectedPreviewIds,type GridPoint} from './shotSelection'
 import {api,Assets,Badge,find,Item,rows,useStudio,review,active,date,name} from './core'
 
 const PRE=[['idea','Idea','ایده'],['character','Character','کاراکتر'],['environment','Environment','محیط'],['style','Style','استایل']]
@@ -22,6 +23,8 @@ export function ShotBoard({fixedProject}:{fixedProject?:string}){
  const [code,setCode]=useState(''),[title,setTitle]=useState(''),[count,setCount]=useState(2),[mode,setMode]=useState<'design'|'reuse'>('design'),[source,setSource]=useState(''),[characters,setCharacters]=useState<any[]>([])
  const [shotCode,setShotCode]=useState(''),[shotName,setShotName]=useState(''),[query,setQuery]=useState(''),[page,setPage]=useState(0)
  const [versionId,setVersionId]=useState('')
+ const [selectMode,setSelectMode]=useState(false),[selectedGrid,setSelectedGrid]=useState<Set<string>>(new Set()),[playlistForm,setPlaylistForm]=useState(false),[playlistName,setPlaylistName]=useState('')
+ const anchor=useRef<GridPoint|null>(null)
  const project=find(d,'projects',pid),editable=admin&&!!project&&active(project)
  const episodes=rows(d,'episodes').filter(e=>e.project===pid).sort((a,b)=>a.code.localeCompare(b.code,undefined,{numeric:true}))
  const episode=episodes.find(e=>e.id===eid)||episodes[0]
@@ -38,16 +41,48 @@ export function ShotBoard({fixedProject}:{fixedProject?:string}){
  const filtered=shots.filter(sh=>[sh.code,sh.name].join(' ').toLowerCase().includes(query.toLowerCase()))
  const shown=filtered.slice(page*12,page*12+12)
  useEffect(()=>{if(fixedProject)setPid(fixedProject);else if(!pid&&projects.length)setPid(projects[0].id)},[fixedProject,projects.length])
- useEffect(()=>{setSelected(null);setPage(0);setQuery('');setCreate(false);setAdd(false)},[pid,episode?.id])
+ useEffect(()=>{setSelected(null);setPage(0);setQuery('');setCreate(false);setAdd(false);setSelectedGrid(new Set());setSelectMode(false);setPlaylistForm(false);anchor.current=null},[pid,episode?.id])
  useEffect(()=>{setVersionId('')},[selected])
  function openEpisode(){setCode('EP'+String(episodes.length+1).padStart(3,'0'));setTitle('');setCount(2);setMode('design');setSource('');setErr('');setCreate(true);api('episodes/characters').then(setCharacters).catch(e=>setErr(e.message))}
  function openShot(){setShotCode('SH'+String((Math.max(0,...shots.map(s=>s.position))+1)*10).padStart(3,'0'));setShotName('Shot '+String(shots.length+1));setErr('');setAdd(true)}
  async function createEpisode(e:React.FormEvent){e.preventDefault();if(!editable||busy)return;setBusy(true);setErr('');try{const ep=await send('episodes',{project:pid,code,name:title,shot_count:count,character_mode:mode,...mode==='reuse'?{character_source:source}:{}});setEid(ep.id);setCreate(false)}catch(e:any){setErr(e.message)}finally{setBusy(false)}}
  async function createShot(e:React.FormEvent){e.preventDefault();if(!episode||!editable||busy)return;setBusy(true);setErr('');try{await send('episodes/'+episode.id+'/shots',{code:shotCode,name:shotName});setAdd(false)}catch(e:any){setErr(e.message)}finally{setBusy(false)}}
  function choose(t?:Item){if(t)setSelected(t.id)}
- function card(t:Item|undefined,label:string,fallback?:Item){
+ function selectPoint(shot:string,column:number,e:React.MouseEvent,checkbox=false){
+   const point={shot,column}
+   setSelectMode(true);setSelected(null);setPlaylistForm(false)
+   const shift=e.shiftKey,toggle=e.ctrlKey||e.metaKey||checkbox&&!shift,prior=anchor.current
+   setSelectedGrid(old=>selectGrid(old,prior,point,filtered.map(s=>s.id),shift,toggle))
+   if(!shift)anchor.current=point
+ }
+ function clearSelection(){setSelectedGrid(new Set());anchor.current=null;setPlaylistForm(false)}
+ function toggleMode(){if(selectMode)clearSelection();else setSelected(null);setSelectMode(!selectMode)}
+ function stageAssets(sh:Item){return STAGES.map(([step],column)=>{
+   const t=cell(step,sh.id)
+   const previews=t?allAssets.filter(a=>a.task===t.id&&isPreview(a)).sort((a,b)=>{
+     const av=rows(d,'versions').find(v=>v.id===a.version)?.number||0,bv=rows(d,'versions').find(v=>v.id===b.version)?.number||0
+     return bv-av||String(b.created||'').localeCompare(String(a.created||''))
+   }):[]
+   return {column,ids:previews.map(a=>a.id)}
+ })}
+ const selectedRows=shots.filter(sh=>selectedGrid.has(gridKey({shot:sh.id,column:-1}))||STAGES.some((_,column)=>selectedGrid.has(gridKey({shot:sh.id,column}))))
+ const groups=selectedRows.map(sh=>({sh,ids:groupSelectedPreviewIds(selectedGrid,sh.id,stageAssets(sh))})).filter(g=>g.ids.length)
+ const missing=selectedRows.length-groups.length,assetCount=new Set(groups.flatMap(g=>g.ids)).size
+ const validPlaylist=groups.length>0&&groups.length<=100&&assetCount<=500
+ function startPlaylist(){setPlaylistName((episode?.code+' · Review').slice(0,120));setPlaylistForm(true);setErr('')}
+ async function createSelectedPlaylist(e:React.FormEvent){
+   e.preventDefault();if(!validPlaylist||!playlistName.trim()||busy||!editable)return
+   setBusy(true);setErr('')
+   try{
+     const result=await api('review-playlists',{project:pid,name:playlistName.trim(),shots:groups.map(({sh,ids})=>({id:crypto.randomUUID(),label:((episode?.code||'')+' · '+sh.code+' · '+sh.name).slice(0,120),assets:ids,primary:ids[0],compare:ids.find(id=>allAssets.find(a=>a.id===id)?.task!==allAssets.find(a=>a.id===ids[0])?.task)||ids[1]||null,fps:null,still_seconds:2}))})
+     clearSelection();go('reviews',pid,result.id)
+   }catch(e:any){setErr(e.message)}finally{setBusy(false)}
+ }
+
+ function card(t:Item|undefined,label:string,fallback?:Item,point?:GridPoint){
    const v=versions(t)[0],a=preview(t)||fallback
-   return <button type="button" className={'shot-cell '+(t?.id===selected?'selected':'')} disabled={!t} title={t?.name||label} onClick={()=>choose(t)}>
+   const chosenForPlaylist=!!point&&(selectedGrid.has(gridKey(point))||selectedGrid.has(gridKey({shot:point.shot,column:-1})))
+   return <button type="button" className={'shot-cell '+(t?.id===selected?'selected ':'')+(chosenForPlaylist?'playlist-selected':'')} disabled={!t} aria-pressed={point&&selectMode?chosenForPlaylist:undefined} title={t?.name||label} onClick={e=>point&&(selectMode||e.ctrlKey||e.metaKey||e.shiftKey)?selectPoint(point.shot,point.column,e):choose(t)} onDoubleClick={()=>{if(point&&t){setSelectMode(false);clearSelection();choose(t)}}}>
      <Thumb asset={a}/><span className="shot-cell-meta"><Badge status={t?.status||'Not created'}/>{v&&<small>v{v.number}</small>}</span>
    </button>
  }
@@ -74,9 +109,19 @@ export function ShotBoard({fixedProject}:{fixedProject?:string}){
   {episode&&<div className={'shot-board-content '+(selectedTask?'has-detail':'')}>
    <div className="shot-grid-main"><div className="row"><h3>{episode.code} · {episode.name}</h3><small>{shots.length} shots · {episode.character_mode==='reuse'?'Existing character':'New character design'}</small></div>
     <h4>Episode pre-production</h4><div className="shot-pre-grid">{PRE.map(([k,en,per])=><div key={k}><div className="shot-col-head">{fa?per:k==='character'?(episode.character_mode==='reuse'?'Select character':'Design character'):en}</div>{card(cell(k),en,k==='character'&&episode.character_source?allAssets.find(a=>a.id===episode.character_source):undefined)}</div>)}</div>
-    <div className="row shot-grid-heading"><h4>Shot production</h4><input type="search" aria-label="Filter shots" placeholder="Find shot…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></div>
-    <div className="shot-scroll"><table className="shot-table"><thead><tr><th>Shot</th>{STAGES.map(([k,en,per])=><th key={k}><i className={'step-dot '+k}/>{fa?per:en}</th>)}</tr></thead>
-    <tbody>{shown.map(sh=>{const first=STAGES.slice().reverse().map(([k])=>preview(cell(k,sh.id))).find(Boolean);return <tr key={sh.id}><th><div className="shot-row-label"><Thumb asset={first}/><strong>{sh.code}</strong><small>{sh.name}</small></div></th>{STAGES.map(([k,en,per])=><td key={k}>{card(cell(k,sh.id),fa?per:en)}</td>)}</tr>})}</tbody></table></div>
+    <div className="row shot-grid-heading"><h4>Shot production</h4><div className="actions"><button type="button" aria-pressed={selectMode} className={selectMode?'primary':''} onClick={toggleMode}>{selectMode?<CheckSquare size={16}/>:<Square size={16}/>} {fa?'انتخاب پلان‌ها':'Select shots'}</button><input type="search" aria-label="Filter shots" placeholder="Find shot…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></div></div>
+    {selectMode&&<div className="shot-selection-toolbar">
+      <strong>{selectedRows.length} {fa?'پلان انتخاب شده':'shots selected'}</strong>
+      <span>{fa?'Ctrl: انتخاب چندتایی · Shift: انتخاب بازه':'Click rows or cells · Ctrl / ⌘ to toggle · Shift to select a range'}</span>
+      <button type="button" onClick={()=>{setSelectedGrid(new Set(filtered.map(sh=>gridKey({shot:sh.id,column:-1}))));anchor.current=null}}>{fa?'انتخاب همه':'Select all'}</button>
+      <button type="button" onClick={clearSelection}>{fa?'پاک کردن انتخاب':'Clear selection'}</button>
+      <button type="button" className="primary" disabled={!validPlaylist||!editable||busy} onClick={startPlaylist}><ListVideo size={16}/> {fa?'ساخت پلی‌لیست':'Create playlist'} ({groups.length})</button>
+      {missing>0&&<small role="status">{missing} selected shot(s) have no preview in the selected cell(s); only playable shots will be included.</small>}
+      {(groups.length>100||assetCount>500)&&<small role="alert">Select at most 100 shots and 500 previews.</small>}
+    </div>}
+    {playlistForm&&<form className="shot-selection-toolbar" onSubmit={createSelectedPlaylist}><label>{fa?'نام پلی‌لیست':'Playlist name'} <input autoFocus maxLength={120} required value={playlistName} onChange={e=>setPlaylistName(e.target.value)}/></label><small>{groups.length} shots · {assetCount} linked previews</small><button type="submit" className="primary" disabled={busy||!validPlaylist||!playlistName.trim()}>{fa?'ساخت و باز کردن':'Create & open playlist'}</button><button type="button" onClick={()=>setPlaylistForm(false)}>Cancel</button></form>}
+    <div className={'shot-scroll '+(selectMode?'select-mode':'')}><table className="shot-table"><thead><tr><th>Shot</th>{STAGES.map(([k,en,per])=><th key={k}><i className={'step-dot '+k}/>{fa?per:en}</th>)}</tr></thead>
+    <tbody>{shown.map(sh=>{const first=STAGES.slice().reverse().map(([k])=>preview(cell(k,sh.id))).find(Boolean);return <tr key={sh.id}><th><button type="button" className={'shot-row-label shot-row-button '+(selectedGrid.has(gridKey({shot:sh.id,column:-1}))?'playlist-selected':'')} aria-label={'Select shot '+sh.code} aria-pressed={selectedGrid.has(gridKey({shot:sh.id,column:-1}))} onClick={e=>selectPoint(sh.id,-1,e,true)}><span className="shot-check">{selectedGrid.has(gridKey({shot:sh.id,column:-1}))?<CheckSquare size={16}/>:<Square size={16}/>}<strong>{sh.code}</strong></span><Thumb asset={first}/><small>{sh.name}</small></button></th>{STAGES.map(([k,en,per],column)=><td key={k}>{card(cell(k,sh.id),fa?per:en,undefined,{shot:sh.id,column})}</td>)}</tr>})}</tbody></table></div>
     {!shown.length&&<p className="blank">No matching shots</p>}
     <div className="row"><small>{filtered.length?Math.min(filtered.length,page*12+1):0}–{Math.min(filtered.length,(page+1)*12)} of {filtered.length} shots</small><div className="actions"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><button disabled={(page+1)*12>=filtered.length} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
     <h4>Episode final mix</h4><div className="shot-mix">{card(mix,'Final mix')}<p>Final mix becomes available when every shot’s edit is approved and completed. The final mix itself requires Director review.</p></div>

@@ -20,13 +20,13 @@ export function Version({v}:{v:Item}){
     {!verdict&&project&&active(project)&&v.status===review&&(admin||task.reviewer===d.me)&&<button className="primary" onClick={()=>open('review',{id:v.id,note:'',source:v.note})}>Review version</button>}
   </div>
 }
-export function Reviews(){
+export function Reviews({project,playlist}:{project?:string;playlist?:string}){
   const {d,go}=useStudio()
   const [tab,set]=useState('Playlists')
   const versions=rows(d,'versions').filter(v=>tab!=='Pending'||v.status===review)
   const stages=rows(d,'pipeline').filter(s=>s.status===review)
   return <><div className="row"><h1>Reviews</h1><Tabs values={['Playlists','Pending','All versions']} value={tab} onChange={set}/></div>
-    {tab==='Playlists'?<ReviewWorkspace/>:<div className="columns"><section className="panel"><h2>Deliverables</h2>
+    {tab==='Playlists'?<ReviewWorkspace initialProject={project} initialPlaylist={playlist}/>:<div className="columns"><section className="panel"><h2>Deliverables</h2>
       {versions.map(v=><Version key={v.id} v={v}/>)}{!versions.length&&<Blank>No submissions here</Blank>}</section>
       <section className="panel"><h2>Stage approvals</h2>{stages.map(s=><button className="line full" key={s.id} onClick={()=>go('projects',s.project,'Pipeline')}>
         <ShieldCheck/>{s.name}<small>{name(d,'projects',s.project)}</small></button>)}

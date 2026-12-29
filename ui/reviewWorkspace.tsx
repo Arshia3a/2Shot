@@ -76,10 +76,10 @@ function PlaylistTimeline({segments,index,ms,choose,onDuration}:{segments:Segmen
  </section>
 }
 
-export function ReviewWorkspace(){
+export function ReviewWorkspace({initialProject,initialPlaylist}:{initialProject?:string;initialPlaylist?:string}){
  const {d,open,admin,lead,go}=useStudio()
  const projects=rows(d,'projects')
- const [project,setProject]=useState(projects[0]?.id||'')
+ const [project,setProject]=useState(initialProject&&projects.some(p=>p.id===initialProject)?initialProject:projects[0]?.id||'')
  const [lists,setLists]=useState<Playlist[]>([]),[draft,setDraft]=useState<Playlist|null>(null),[base,setBase]=useState('')
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
  const [shotIndex,setShotIndex]=useState(0),[groupEditor,setGroupEditor]=useState<'add'|'edit'|null>(null),[groupName,setGroupName]=useState(''),[groupIds,setGroupIds]=useState<string[]>([]),[groupSearch,setGroupSearch]=useState('')
@@ -87,7 +87,7 @@ export function ReviewWorkspace(){
  const [compare,setCompare]=useState(false),[playing,setPlaying]=useState(false),[loop,setLoop]=useState(false),[rate,setRate]=useState(1),[mute,setMute]=useState(false),[showMarks,setShowMarks]=useState(true),[loopShot,setLoopShot]=useState(false)
  const workspaceRef=useRef<HTMLElement>(null)
  const [annotationTool,setAnnotationTool]=useState<'pen'|'arrow'|'rect'|'ellipse'|'text'|'select'>('pen')
- const [ms,setMs]=useState(0),[duration,setDuration]=useState(0),[fpsText,setFpsText]=useState('')
+ const [ms,setMs]=useState(0),[fpsText,setFpsText]=useState('')
  const [durations,setDurations]=useState<Record<string,number>>({})
  function rememberDuration(id:string,n:number){if(Number.isFinite(n)&&n>0)setDurations(old=>old[id]===Math.round(n)?old:{...old,[id]:Math.round(n)})}
  const [overlays,setOverlays]=useState<Record<string,Overlay>>({}),[annotation,setAnnotation]=useState<Item|null>(null),[annotationMs,setAnnotationMs]=useState(0)
@@ -109,10 +109,11 @@ export function ReviewWorkspace(){
  const firstOverlay=primary?overlays[primary.id]:undefined
  const secondOverlay=secondary?overlays[secondary.id]:undefined
  const fps=shot?.fps??firstOverlay?.fps??null
+ const duration=primary?(isVideo(primary)?(durations[primary.id]||primary.duration_ms||0):(shot?.still_seconds||2)*1000):0
  let offset=0
  const segments:Segment[]=(draft?.shots||[]).map((s,i)=>{
    const a=media.find(x=>x.id===s.primary)
-   const actual=isVideo(a)?(durations[a!.id]||a?.duration_ms||(i===idx&&duration>0?duration:null)):(s.still_seconds||2)*1000
+   const actual=isVideo(a)?(durations[a!.id]||a?.duration_ms):(s.still_seconds||2)*1000
    const length=actual||Math.max(500,(s.still_seconds||2)*1000)
    const status=a?(taskOf(a)?.status||versionOf(a)?.status||'Attachment'):'Missing preview'
    const start=offset;offset+=length;return {shot:s,asset:a,duration:length,known:!!actual,status,start}
@@ -126,11 +127,11 @@ export function ReviewWorkspace(){
  function caption(a:Item){return stageName(a)+' · '+(versionOf(a)?'v'+versionOf(a)?.number:'Attachment')+' · '+(taskOf(a)?.name||a.name)+' / '+a.name}
  function adopt(p:Playlist|null){setDraft(p);setBase(p?JSON.stringify(clean(p)):'');setShotIndex(0);setMs(0);setPlaying(false);setCompare(!!p?.shots[0]?.compare)}
  async function load(projectId:string,selectId?:string){const serial=++requestSerial.current;setBusy(true);setError('');try{const r:Playlist[]=await api('review-playlists?project='+encodeURIComponent(projectId));if(serial!==requestSerial.current)return;setLists(r);adopt(r.find(p=>p.id===selectId)||r[0]||null)}catch(e:any){if(serial===requestSerial.current)setError(e.message)}finally{if(serial===requestSerial.current)setBusy(false)}}
- useEffect(()=>{if(project)load(project);else {setLists([]);adopt(null)}},[project])
+ useEffect(()=>{if(project)load(project,project===initialProject?initialPlaylist:undefined);else {setLists([]);adopt(null)}},[project])
  useEffect(()=>{if(!project&&projects.length)setProject(projects[0].id)},[projects.length])
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault()}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler)},[dirty])
  function editShot(patch:Partial<Shot>){if(!draft||!shot||!editable)return;setDraft({...draft,shots:draft.shots.map((s,i)=>i===idx?{...s,...patch}:s)})}
- function choose(i:number,keepPlaying=false){if(!draft?.shots.length)return;setShotIndex(clamp(i,draft.shots.length-1));setPlaying(keepPlaying);setMs(0);setDuration(0);aRef.current?.pause();bRef.current?.pause()}
+ function choose(i:number,keepPlaying=false){if(!draft?.shots.length)return;setShotIndex(clamp(i,draft.shots.length-1));setPlaying(keepPlaying);setMs(0);for(const el of [aRef.current,bRef.current])if(el){el.pause();if(Number.isFinite(el.duration))el.currentTime=0}}
  function advance(){if(!draft||!shot)return;if(loopShot){seek(0,false);setLoopNonce(n=>n+1);aRef.current?.play().catch(()=>setPlaying(false));return}if(idx+1<draft.shots.length)choose(idx+1,true);else if(loop)choose(0,true);else setPlaying(false)}
  function seek(target:number,stop=true){
    const el=aRef.current,other=bRef.current
@@ -141,12 +142,9 @@ export function ReviewWorkspace(){
    setMs(t)
  }
  useEffect(()=>{
-   setMediaError('');setMs(0);setDuration(primary&&!isVideo(primary)?(shot?.still_seconds||2)*1000:0);setSizeA({w:16,h:9});setSizeB({w:16,h:9})
+   setMediaError('');setMs(0);const a=aRef.current,b=bRef.current;setSizeA({w:a?.videoWidth||16,h:a?.videoHeight||9});setSizeB({w:b?.videoWidth||16,h:b?.videoHeight||9});if(primary&&a&&Number.isFinite(a.duration))rememberDuration(primary.id,a.duration*1000);if(secondary&&b&&Number.isFinite(b.duration))rememberDuration(secondary.id,b.duration*1000)
    setFpsText(shot?.fps==null?'':String(shot.fps))
  },[primary?.id,idx,reloadMedia])
- useEffect(()=>{
-   if(primary&&!isVideo(primary))setDuration((shot?.still_seconds||2)*1000)
- },[shot?.still_seconds,primary?.id])
  useEffect(()=>{
    let live=true;const ids=[primary?.id,secondary?.id].filter((v):v is string=>!!v)
    async function get(){try{const result=await Promise.all(ids.map(async id=>[id,await api('media-reviews/'+id)] as const));if(live)setOverlays(old=>({...old,...Object.fromEntries(result)}))}catch(e:any){if(live)setError(e.message)}}
@@ -209,7 +207,7 @@ export function ReviewWorkspace(){
    const left=side==='primary',ref=left?aRef:bRef,size=left?sizeA:sizeB,setSize=left?setSizeA:setSizeB
    return <div className="rw-view"><div className="rw-viewhead"><span className="rw-side">{left?'A':'B'}</span><strong>{a?stageName(a)+' · '+(versionOf(a)?'v'+versionOf(a)?.number:'Attachment'):'Choose comparison'}</strong>{a&&<button type="button" onClick={()=>annotate(a,!left)}>Annotate</button>}{a&&a.task&&<button type="button" onClick={()=>{if(canLeave())go('tasks',a.task,'Versions')}}>Versions</button>}</div>
      <div className="rw-picture">
-     {a?(isVideo(a)?<video key={a.id+'-'+reloadMedia+'-'+idx} ref={ref} src={url(a.id)} muted={!left||mute} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});v.playbackRate=rate;rememberDuration(a.id,v.duration*1000);if(left)setDuration(v.duration*1000);else v.currentTime=clamp(ms/1000,Math.max(0,v.duration-.001));if(playing)v.play().catch(()=>setPlaying(false))}} onTimeUpdate={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onSeeked={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onEnded={()=>{if(left&&playing)advance()}} onError={()=>{setPlaying(false);setMediaError('Could not load '+a.name+'. Reload the preview to refresh its link.')}}/>:<img key={a.id+'-'+reloadMedia+'-'+idx} src={url(a.id)} alt={a.name} onLoad={e=>setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight})} onError={()=>setMediaError('Could not load '+a.name)}/>):<div className="rw-empty">Add another stage or version to this shot group.</div>}
+     {a?(isVideo(a)?<video key={a.id+'-'+reloadMedia+'-'+idx} ref={ref} src={url(a.id)} muted={!left||mute} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});v.playbackRate=rate;rememberDuration(a.id,v.duration*1000);if(!left)v.currentTime=clamp(ms/1000,Math.max(0,v.duration-.001));if(playing)v.play().catch(()=>setPlaying(false))}} onTimeUpdate={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onSeeked={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onEnded={()=>{if(left&&playing)advance()}} onError={()=>{setPlaying(false);setMediaError('Could not load '+a.name+'. Reload the preview to refresh its link.')}}/>:<img key={a.id+'-'+reloadMedia+'-'+idx} src={url(a.id)} alt={a.name} onLoad={e=>setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight})} onError={()=>setMediaError('Could not load '+a.name)}/>):<div className="rw-empty">Add another stage or version to this shot group.</div>}
      {a&&showMarks&&<Artwork size={size} marks={(left?firstOverlay:secondOverlay)?.marks||[]} video={!!isVideo(a)} ms={left?ms:(bRef.current?.currentTime??ms/1000)*1000}/>}
      </div>{selector(side,a)}</div>
  }

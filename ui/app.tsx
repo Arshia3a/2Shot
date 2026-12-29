@@ -29,7 +29,7 @@ function route():Screen{
   try {
     const [key,id,filter,group]=location.hash.slice(1).split('/').map(x=>decodeURIComponent(x)||undefined)
     if(!key||!sections.some(r=>r[0]===key))return base
-    if(id&&!['projects','tasks','departments','employees'].includes(key))return base
+    if(id&&!['projects','tasks','departments','employees','reviews'].includes(key))return base
     return {key,id,filter,group}
   } catch {
     return base
@@ -148,10 +148,10 @@ function App(){
       <a href="/api/v1/docs" target="_blank" rel="noreferrer">API v1 <ArrowUpRight/></a></div>
     <p>2Shot · {Intl.DateTimeFormat().resolvedOptions().timeZone}</p></section>{d.role==='Director'&&<MCPSettings/>}</>
   function page(){
+    if(key==='reviews')return <Reviews key={id+'-'+screen.filter} project={id} playlist={screen.filter}/>
     if(id)return <Detail screen={screen}/>
     if(key==='dashboard')return <Dashboard/>
     if(key==='calendar')return <Calendar/>
-    if(key==='reviews')return <Reviews/>
     if(key==='shots')return <ShotBoard/>
     if(key==='reports')return <Reports/>
     if(key==='settings')return settings

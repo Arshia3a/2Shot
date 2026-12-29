@@ -207,3 +207,30 @@ class MediaReview(SQLModel, table=True):
     marks: list = Field(default_factory=list, sa_type=JSONB)
     editor: UUID | None = Field(None, foreign_key='employee.id')
     updated: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
+
+
+class MCPClient(SQLModel, table=True):
+    client_id: str = Field(primary_key=True, max_length=80)
+    redirect_uri: str = Field(unique=True, max_length=512)
+    created: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
+
+
+class MCPGrant(SQLModel, table=True):
+    digest: str = Field(primary_key=True, max_length=64)
+    client_id: str = Field(foreign_key='mcpclient.client_id')
+    account: UUID = Field(foreign_key='account.id')
+    redirect_uri: str
+    challenge: str = Field(max_length=128)
+    scope: str = ''
+    expires: datetime = Field(sa_type=DateTime(timezone=True), index=True)
+
+
+class MCPToken(SQLModel, table=True):
+    digest: str = Field(primary_key=True, max_length=64)
+    refresh_digest: str = Field(unique=True, max_length=64)
+    client_id: str = Field(foreign_key='mcpclient.client_id')
+    account: UUID = Field(foreign_key='account.id')
+    scope: str
+    expires: datetime = Field(sa_type=DateTime(timezone=True), index=True)
+    refresh_expires: datetime = Field(sa_type=DateTime(timezone=True))
+    created: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))

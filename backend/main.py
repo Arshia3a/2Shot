@@ -12,6 +12,8 @@ from .queries import queries
 from .files import files, cloud_store
 from .media_review import media_reviews
 from .project_cleanup import cleanup
+from .mcp_auth import oauth
+from .mcp_tools import mcp
 from .db import engine, migrate
 from .settings import hosted, public_host, upload_limit
 
@@ -27,7 +29,7 @@ async def lifespan(app):
 
 
 app=FastAPI(title='2Shot Studio',version='1.0',lifespan=lifespan,docs_url='/api/v1/docs')
-for router in (auth,api,files,queries,media_reviews,cleanup):
+for router in (auth,oauth,mcp,api,files,queries,media_reviews,cleanup):
     app.include_router(router)
 
 
@@ -38,9 +40,11 @@ async def protect(request:Request,call_next):
     health_check = request.method == 'GET' and request.url.path == '/healthz'
     valid_host = host == public_host if hosted else host.split(':')[0] in ('127.0.0.1','localhost','testserver')
     expected_origin = ('https://' if hosted else 'http://') + host
-    if not health_check and (not valid_host or (origin and origin != expected_origin)
+    mcp_transport = request.url.path in ('/mcp','/mcp/register','/mcp/token')
+    allowed_origin = origin is None or origin == expected_origin or (mcp_transport and origin == 'https://chatgpt.com')
+    if not health_check and (not valid_host or not allowed_origin
                              or request.headers.get('sec-fetch-site') == 'cross-site'
-                             and request.method not in ('GET', 'HEAD', 'OPTIONS')):
+                             and not mcp_transport and request.method not in ('GET', 'HEAD', 'OPTIONS')):
         return JSONResponse({'detail':'Invalid origin'},403)
     if hosted and request.method == 'POST' and request.url.path == '/api/v1/deliverables':
         length = request.headers.get('content-length', '')
@@ -54,6 +58,10 @@ async def protect(request:Request,call_next):
             return JSONResponse({'detail':'A bounded annotation request is required'},411)
         if int(length) > 2 * 1024 * 1024:
             return JSONResponse({'detail':'Annotation payload exceeds 2 MiB'},413)
+    if request.method == 'POST' and request.url.path.startswith('/mcp'):
+        length = request.headers.get('content-length', '')
+        if not length.isdecimal() or int(length)>256*1024:
+            return JSONResponse({'detail':'MCP request must have a bounded size of up to 256 KiB'},413)
     response=await call_next(request)
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'

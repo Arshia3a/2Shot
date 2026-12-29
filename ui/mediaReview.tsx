@@ -14,6 +14,7 @@ const tools:Tool[]=['select','pen','arrow','rect','ellipse','text']
 const label:Record<Tool,string>={select:'Select / move',pen:'Pen',arrow:'Arrow',rect:'Rectangle',ellipse:'Circle / ellipse',text:'Text'}
 const pad=(n:number,w=2)=>String(n).padStart(w,'0')
 function timecode(ms:number){const t=Math.max(0,Math.round(ms));return pad(Math.floor(t/3600000))+':'+pad(Math.floor(t/60000)%60)+':'+pad(Math.floor(t/1000)%60)+'.'+pad(t%1000,3)}
+function markSeek(m:Mark){return m.frame!==null&&m.frame_rate!==null?(m.frame+.1)*1000/m.frame_rate:(m.time_ms??0)+1}
 function equal(a:Draft,b:Draft){return JSON.stringify(a)===JSON.stringify(b)}
 export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request}:{asset:Item,title:string,close:()=>void,canEdit:boolean,reviewDecision?:()=>void, request:(path:string,body?:any,method?:string)=>Promise<any>}){
  const video=asset.media_type.startsWith('video/')
@@ -37,7 +38,7 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request}:
  }
  useEffect(()=>{dialog.current?.showModal();return()=>dialog.current?.close()},[])
  useEffect(()=>{let valid=true;setError('');setLoaded(false)
-   request(path).then((r:Overlay)=>{if(valid){adopt(r);if(video&&r.marks.length){const t=r.marks[r.marks.length-1].time_ms;if(t!==null){if(media.current?.readyState)seek(t);else restoreFrame.current=t}}setStatus('Loaded · revision '+r.revision)}}).catch(e=>{if(valid)setError(e.message)})
+   request(path).then((r:Overlay)=>{if(valid){adopt(r);if(video&&r.marks.length){const mark=r.marks[r.marks.length-1];if(mark.time_ms!==null){const t=markSeek(mark);if(media.current?.readyState)seek(t);else restoreFrame.current=t}}setStatus('Loaded · revision '+r.revision)}}).catch(e=>{if(valid)setError(e.message)})
    return()=>{valid=false}
  },[path,reload])
  useEffect(()=>{if(!loaded)return
@@ -67,7 +68,7 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request}:
  function seek(t:number){const el=media.current;if(!el||!Number.isFinite(t))return;el.pause();const next=Math.max(0,Math.min(Math.max(0,el.duration-.001),t/1000));el.currentTime=next;setMs(Math.round(next*1000))}
  const frame=doc.fps!==null?Math.max(0,Math.round(ms*doc.fps/1000)):null
  function step(n:number){if(!doc.fps||frame===null)return;seek((Math.max(0,frame+n)+.1)*1000/doc.fps)}
- function seekMark(m:Mark){setSelected(m.id);if(m.time_ms!==null)seek(m.time_ms)}
+ function seekMark(m:Mark){setSelected(m.id);if(m.time_ms!==null)seek(markSeek(m))}
  const visible=(mark:Mark)=>!video||(mark.time_ms!==null&&Math.abs(mark.time_ms-ms)<(mark.frame_rate?500/mark.frame_rate:22))
  function point(e:React.PointerEvent):Point{const r=svg.current!.getBoundingClientRect();return {x:round(clamp((e.clientX-r.left)/r.width)),y:round(clamp((e.clientY-r.top)/r.height))}}
  function start(e:React.PointerEvent<SVGSVGElement>){

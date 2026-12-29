@@ -1,3 +1,4 @@
+import {MCPSettings} from './mcpSettings'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {LayoutDashboard,FolderKanban,Workflow,ClipboardList,CalendarDays,Users,Building2,History,ChartNoAxesCombined,Settings,LogOut,PanelLeftClose,Bell,Moon,Sun,X,FileCheck2,Plus,Menu,ChevronDown,ChevronRight,Clapperboard,Search,RefreshCcw,ArrowUpRight,Languages} from 'lucide-react'
@@ -143,7 +144,7 @@ function App(){
     <div className="line"><Toggle label="Reduce motion" value={reduce} onChange={motion}/></div>
     <div className="line"><button onClick={()=>go('employees',d.me)}>My profile</button>
       <a href="/api/v1/docs" target="_blank" rel="noreferrer">API v1 <ArrowUpRight/></a></div>
-    <p>2Shot · {Intl.DateTimeFormat().resolvedOptions().timeZone}</p></section></>
+    <p>2Shot · {Intl.DateTimeFormat().resolvedOptions().timeZone}</p></section>{d.role==='Director'&&<MCPSettings/>}</>
   function page(){
     if(id)return <Detail screen={screen}/>
     if(key==='dashboard')return <Dashboard/>

@@ -58,3 +58,9 @@
 - Added explicit Director-only archived-project permanent cleanup with exact-name confirmation; no automated destructive migration.
 - Source FPS is entered explicitly for constant-rate frame stepping; variable-frame-rate previews are identified by timestamps, not a guessed frame index.
 - Tested real isolated PostgreSQL with two independent authenticated sessions (create/edit/reload/delete/version separation/conflict and original-file integrity), workflow regressions and frontend build. Browser and production verification must follow deployment; do not treat local API tests as physical cross-device tests.
+
+## MCP integration
+- Added OAuth discovery + PKCE S256, exact ChatGPT callback registration, hashed and rotating scoped tokens (migration 004); consent screen uses the existing Director login. Settings provides URL and revoke controls.
+- MCP exposes project/task inspection, version annotations, planned-project and task creation, notes, and limited start/block work statuses; approvals, publication, deletion, and account changes remain manual.
+- Isolated real PostgreSQL OAuth, scope enforcement, replay, refresh, revocation and tool calls passed; live ChatGPT plugin authentication and actual tool use still require deployment and user authorization.
+- Live Review QA on Dec 30: five drawing types, undo/redo, edits and save/reload, deletion between two browser tabs, 12fps frame stepping and video timecode marker successfully exercised. Fixed a millisecond rounding bug for restoring CFR marks by seeking inside the exact stored frame. User-authorized permanent QA deletion verified: dashboard zero projects/tasks/activity, Director account preserved.

@@ -16,6 +16,7 @@ from .review_playlists import owned as owned_playlist, representation as playlis
 from .episodes import detail as episode_detail, create_episode, NewEpisode
 from .access import require
 from .mcp_compact import AgentWork,tool_agent_work,compact,context_for
+from .mcp_agent_ops import AGENT_OPS
 
 mcp=APIRouter(tags=['Private MCP'])
 VERSIONS={'2025-03-26','2025-06-18','2025-11-25'}
@@ -235,6 +236,7 @@ TOOLS={
  'add_task_comment':(NewComment,tool_comment,False,'Add a new note to a specified task. Does not change review status or modify existing comments.'),
  'change_task_work_status':(MoveTask,tool_move,False,'Start or block a task only, enforcing the existing workflow and stage prerequisites. Cannot approve, complete, cancel or bypass a gate.'),
 }
+TOOLS.update(AGENT_OPS)
 
 def lean_schema(schema):
     # Pydantic titles repeat property names and increase tool-list context with

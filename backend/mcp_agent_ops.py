@@ -170,7 +170,7 @@ def get_changes(s,u,d):
     for v in collect(select(Deliverable).where(Deliverable.task.in_(tids)),Deliverable.updated,Deliverable.id,'version'):
         add(result,'version',v.updated,v.id,task=v.task,number=v.number,status=v.status,note=compact_text(v.note))
     comment_scope=Comment.task.in_(tids)
-    if project_wide:comment_scope=or_(comment_scope,Comment.project==d.project)
+    if project_wide:comment_scope=or_(comment_scope,and_(Comment.project==d.project,Comment.task.is_(None)))
     for c in collect(select(Comment).where(comment_scope),Comment.updated,Comment.id,'comment'):
         add(result,'comment',c.updated,c.id,task=c.task,author=c.author,note=compact_text(c.note))
     assets=Asset.task.in_(tids)

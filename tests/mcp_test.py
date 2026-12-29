@@ -54,7 +54,7 @@ def test_oauth_and_private_tools():
         header={'Authorization':'Bearer '+readonly['access_token']}
         assert connector.post('/mcp',json=initial,headers=header).json()['result']['serverInfo']['name']=='2Shot Studio'
         ls=connector.post('/mcp',headers=header,json={'jsonrpc':'2.0','id':2,'method':'tools/list'})
-        assert {x['name'] for x in ls.json()['result']['tools']}=={'list_projects','get_project','list_tasks','get_task','get_review_annotations','list_review_playlists','get_review_playlist','list_episodes','get_episode','create_episode','create_project','create_task','add_task_comment','change_task_work_status'}
+        assert {x['name'] for x in ls.json()['result']['tools']}=={'list_projects','get_project','list_tasks','get_task','get_review_annotations','list_review_playlists','get_review_playlist','list_episodes','get_episode','create_episode','create_project','create_task','add_task_comment','change_task_work_status','get_agent_work','get_changes','batch_task_work_status'}
         assert call(readonly['access_token'],'create_project',{'name':'must not be created'})['isError']
         assert not call(readonly['access_token'],'list_projects',{})['isError']
         writable=grant(True);a=writable['access_token']
@@ -67,6 +67,11 @@ def test_oauth_and_private_tools():
         assert len(detail['stages'])==13
         ep=ok('create_episode',{'project':p['id'],'code':'EP1','name':'QA episode'})
         assert len(ok('get_episode',{'episode':ep['id']})['shots'])==2
+        work=ok('get_agent_work',{'project_name':'MCP QA','episode_code':'EP1','shot_code':'SH010','step':'render'})
+        assert len(work['items'])==1 and work['items'][0]['step']=='render' and not work['items'][0]['ready_to_start']
+        assert work['items'][0]['dependencies']
+        assert not ok('get_agent_work',{'project':p['id'],'step':'render','ready_only':True})['items']
+        assert ok('get_changes',{'project':p['id'],'since':'2020-01-01T00:00:00Z','limit':3})['has_more']
         assert ok('list_episodes',{'project':p['id']})[0]['id']==ep['id']
         playlist=owner.post('/api/v1/review-playlists',json={'project':p['id'],'name':'QA cut','shots':[]}).json()
         assert ok('get_review_playlist',{'playlist':playlist['id']})['name']=='QA cut'

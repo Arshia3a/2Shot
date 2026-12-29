@@ -87,3 +87,51 @@ def test_oauth_and_private_tools():
         assert connector.post('/mcp',json=initial,headers={'Authorization':'Bearer '+new.json()['access_token']}).status_code==401
         assert owner.get('/api/v1/mcp/connections').json()['active']==0
         assert owner.get('/api/v1/workspace').status_code==200
+
+
+def test_native_codex_oauth():
+    with TestClient(app) as owner, TestClient(app) as connector:
+        with engine.begin() as conn:
+            conn.execute(text('TRUNCATE employee, project, activity, calendar, mcpclient CASCADE'))
+        migrate()
+        assert owner.post('/api/v1/auth/setup',json={'name':'QA Director','username':'director','password':'qa-passwd'}).status_code==200
+        root='http://testserver'
+        for uri in ['http://localhost:1234/callback','http://127.0.0.1.evil.test/callback',
+                    'http://127.0.0.1:65536/callback','http://127.0.0.1:1234/other',
+                    'http://127.0.0.1:1234/callback?redirect=evil',
+                    'http://127.0.0.1:1234/callback#fragment','http://127.0.0.1@evil.test/callback']:
+            assert connector.post('/mcp/register',json={'redirect_uris':[uri]}).status_code==422
+        redirect='http://127.0.0.1:43210/callback'
+        r=connector.post('/mcp/register',json={'redirect_uris':[redirect],'client_name':'Codex','token_endpoint_auth_method':'none'})
+        assert r.status_code==201,r.text
+        client=r.json()['client_id']
+        redirect='http://127.0.0.1:43211/callback'
+        r=connector.post('/mcp/register',json={'redirect_uris':[redirect],'client_name':'Codex'})
+        assert r.status_code==201 and r.json()['client_id']==client
+        verifier=token_urlsafe(48)
+        cc=base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+        params={'client_id':client,'redirect_uri':redirect,'code_challenge':cc,'code_challenge_method':'S256',
+                'response_type':'code','scope':'studio:read studio:write','state':token_urlsafe(16)}
+        assert owner.get('/mcp/authorize',params={**params,'resource':'https://evil.test/mcp'}).status_code==400
+        assert owner.get('/mcp/authorize',params={**params,'redirect_uri':'http://127.0.0.1:43211/callback/other'}).status_code==400
+        assert owner.get('/mcp/authorize',params=params).status_code==200
+        response=owner.post('/mcp/authorize',data={**params,'resource':root+'/mcp','decision':'allow'},
+                            headers={'Origin':root},follow_redirects=False)
+        assert response.status_code==303,response.text
+        parsed=urlsplit(response.headers['location'])
+        assert parsed.netloc=='127.0.0.1:43211'
+        fields=parse_qs(parsed.query)
+        assert fields['iss']==[root] and fields['state']==[params['state']]
+        token_data={'client_id':client,'redirect_uri':redirect,'grant_type':'authorization_code',
+                    'code':fields['code'][0],'code_verifier':verifier}
+        assert connector.post('/mcp/token',data={**token_data,'redirect_uri':'http://127.0.0.1:43210/callback'}).status_code==400
+        assert connector.post('/mcp/token',data={**token_data,'resource':'https://evil.test/mcp'}).status_code==400
+        result=connector.post('/mcp/token',data=token_data)
+        assert result.status_code==200,result.text
+        tokens=result.json()
+        headers={'Authorization':'Bearer '+tokens['access_token']}
+        rpc={'jsonrpc':'2.0','id':1,'method':'tools/list'}
+        assert connector.post('/mcp',json=rpc,headers=headers).status_code==200
+        refresh={'grant_type':'refresh_token','client_id':client,'refresh_token':tokens['refresh_token']}
+        assert connector.post('/mcp/token',data=refresh).status_code==200
+        assert connector.post('/mcp',json=rpc,headers=headers).status_code==401

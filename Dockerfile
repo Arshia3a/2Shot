@@ -1,0 +1,20 @@
+FROM node:24-bookworm-slim AS ui
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json ./
+COPY ui ./ui
+RUN npm run build
+
+FROM python:3.12-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=10000
+WORKDIR /app
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home studio
+COPY backend ./backend
+COPY ui/index.html ./ui/index.html
+COPY Vazirmatn.ttf director.png ./
+COPY --from=ui /app/dist ./dist
+USER studio
+EXPOSE 10000
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port \"$PORT\" --no-proxy-headers"]

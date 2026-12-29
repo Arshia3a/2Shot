@@ -1,20 +1,25 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI,Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError,DataError
 from .access import auth
 from .resources import api
 from .queries import queries
-from .files import files
-from .db import migrate
+from .files import files, cloud_store
+from .db import engine, migrate
+from .settings import hosted, public_host, upload_limit
 
 base=Path(__file__).resolve().parents[1]
 
 
 @asynccontextmanager
 async def lifespan(app):
+    if hosted:
+        cloud_store.validate_configuration()
     migrate()
     yield
 
@@ -25,15 +30,28 @@ for router in (auth,api,files,queries):
 
 
 @app.middleware('http')
-async def local(request:Request,call_next):
+async def protect(request:Request,call_next):
     host=request.headers.get('host','')
     origin=request.headers.get('origin')
-    if host.split(':')[0] not in ('127.0.0.1','localhost','testserver') or (origin and origin!='http://'+host):
+    health_check = request.method == 'GET' and request.url.path == '/healthz'
+    valid_host = host == public_host if hosted else host.split(':')[0] in ('127.0.0.1','localhost','testserver')
+    expected_origin = ('https://' if hosted else 'http://') + host
+    if not health_check and (not valid_host or (origin and origin != expected_origin)
+                             or request.headers.get('sec-fetch-site') == 'cross-site'
+                             and request.method not in ('GET', 'HEAD', 'OPTIONS')):
         return JSONResponse({'detail':'Invalid origin'},403)
+    if hosted and request.method == 'POST' and request.url.path == '/api/v1/deliverables':
+        length = request.headers.get('content-length', '')
+        if not length.isdecimal():
+            return JSONResponse({'detail':'A bounded upload is required'},411)
+        if int(length) > upload_limit:
+            return JSONResponse({'detail':'Limit each request to 25 MB. Add large originals as Drive links.'},413)
     response=await call_next(request)
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'
     response.headers['Referrer-Policy']='no-referrer'
+    if hosted:
+        response.headers['Strict-Transport-Security']='max-age=31536000'
     if request.url.path.startswith('/api'):
         response.headers['Cache-Control']='no-store'
     return response
@@ -43,6 +61,20 @@ async def local(request:Request,call_next):
 @app.exception_handler(DataError)
 def conflict(request,exc):
     return JSONResponse({'detail':'Duplicate value or invalid reference. Check the linked records.'},409)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request, exc):
+    errors = [{'loc': error['loc'], 'msg': error['msg'], 'type': error['type']}
+              for error in exc.errors()]
+    return JSONResponse({'detail': errors},422)
+
+
+@app.get('/healthz',include_in_schema=False)
+def health():
+    with engine.connect() as conn:
+        conn.execute(text('SELECT 1'))
+    return {'ok':True}
 
 
 @app.get('/',include_in_schema=False)

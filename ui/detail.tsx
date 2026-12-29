@@ -120,7 +120,7 @@ export function Detail({screen}:{screen:Screen}){
     <div className="row"><div className="inline">{person&&<Avatar row={r}/>}<h1 dir="auto">{r.name}</h1><Badge status={r.status||(r.archived?'Archived':'Active')}/>{project&&<Like project={r.id}/>}</div>
     <div className="actions">
       {canEdit&&!(task&&[review,'Approved','Completed','Cancelled'].includes(r.status))&&<button onClick={()=>open(key,r)}>Edit</button>}
-      {person&&d.role==='Director'&&id!==d.me&&<button onClick={()=>open('users',{employee:id,username:account?.username,role:account?.role||'Employee'})}>{account?.role||'Set login'}</button>}
+      {person&&!d.singleUser&&d.role==='Director'&&id!==d.me&&<button onClick={()=>open('users',{employee:id,username:account?.username,role:account?.role||'Employee'})}>{account?.role||'Set login'}</button>}
       {project&&admin&&r.status!=='Archived'&&<button onClick={()=>open('archive',r)}>Archive</button>}
       {task&&!closed&&r.employee===d.me&&!admin&&r.status==='In Progress'&&<button onClick={()=>open('work',r)}>Update work</button>}
       {task&&<Actions r={r} collection="tasks"/>}

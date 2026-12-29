@@ -134,6 +134,9 @@ class Asset(Record, table=True):
     task: UUID | None = Field(None,foreign_key='task.id')
     name: str
     size: int
+    url: str = ''
+    media_type: str = ''
+    storage: str = 'local'
 
 
 class Review(Record, table=True):

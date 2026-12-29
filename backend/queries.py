@@ -1,3 +1,4 @@
+from .settings import hosted, single_user
 from datetime import timedelta
 
 from uuid import UUID
@@ -174,7 +175,7 @@ def workspace(s:DB,u:User):
 
     reminders(s,u)
 
-    return {**snapshot(s,u),'me':u.employee,'role':u.role,'taskFlow':TASK_FLOW,'stageFlow':STAGE_FLOW}
+    return {**snapshot(s,u),'me':u.employee,'role':u.role,'hosted':hosted,'singleUser':single_user,'taskFlow':TASK_FLOW,'stageFlow':STAGE_FLOW}
 
 
 

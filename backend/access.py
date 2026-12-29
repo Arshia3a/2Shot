@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import text, delete
 from sqlmodel import Session, select
 from .models import Employee, Department, Login, Account, now
-from .db import db, departments
+from .db import db, departments, engine
+from .settings import hosted, setup_token
 
 auth = APIRouter(prefix='/api/v1/auth',tags=['Authentication'])
 roles = ['Director','Manager','Supervisor','Employee']
@@ -52,13 +53,45 @@ class NewAccount(Credentials):
 
 @auth.get('/status')
 def status(s:Session=Depends(db)):
-    return {'setup':not bool(s.exec(select(Account)).first())}
+    setup = (not hosted or bool(setup_token)) and not bool(s.exec(select(Account)).first())
+    return {'setup': setup, 'setupToken': setup and hosted}
+
+
+class InitialCredentials(Credentials):
+    setup_token: str = Field(default='', max_length=256)
+
+
+def limit_attempts(operation, username):
+    if not hosted:
+        return
+    instant = now()
+    limits = [(digest(operation), 60), (digest(operation + ':' + username), 10)]
+    with engine.begin() as conn:
+        conn.execute(text('DELETE FROM auth_attempt WHERE expires <= :instant'), {'instant': instant})
+        for key, limit in limits:
+            attempt = conn.execute(text("""
+                INSERT INTO auth_attempt (key, expires, attempts) VALUES (:key, :expires, 1)
+                ON CONFLICT (key) DO UPDATE SET attempts = auth_attempt.attempts + 1
+                WHERE auth_attempt.attempts < :limit RETURNING attempts
+            """), {'key': key, 'expires': instant + timedelta(minutes=5), 'limit': limit}).scalar()
+            if attempt is None:
+                break
+    if attempt is None:
+        raise HTTPException(429, 'Too many attempts. Try again in five minutes.',
+                            headers={'Retry-After': '300'})
 
 
 @auth.post('/{operation}')
-def sign(operation:str, data:Credentials,response:Response,s:Session=Depends(db)):
+def sign(operation:str, data:InitialCredentials,response:Response,s:Session=Depends(db)):
     username=data.username.lower()
+    require(operation in ('setup','login'),'Unknown action',404)
     if operation=='setup':
+        if hosted:
+            require(bool(setup_token), 'Studio setup is disabled', 404)
+            limit_attempts(operation, username)
+            require(compare_digest(digest(data.setup_token), digest(setup_token)),
+                    'Check your setup token', 403)
+            require(len(data.password)>=12,'Choose a password with at least 12 characters',422)
         s.exec(text('SELECT pg_advisory_xact_lock(825001)'))
         require(not s.exec(select(Account)).first(),'Already configured')
         require(data.name.strip(),'Enter your name',422)
@@ -74,15 +107,17 @@ def sign(operation:str, data:Credentials,response:Response,s:Session=Depends(db)
         s.add(account)
         s.flush()
     else:
-        require(operation=='login','Unknown action',404)
+        limit_attempts(operation, username)
         account=s.exec(select(Account).where(Account.username==username)).first()
-        require(account and compare_digest(account.digest,hash_password(data.password,account.digest.split(':')[0]))
+        stored = account.digest if account else 'unused:' + '0' * 128
+        matches = compare_digest(stored, hash_password(data.password, stored.split(':')[0]))
+        require(account and matches
                 and s.get(Employee,account.employee).status=='Active','Check your login details',401)
     token=token_urlsafe(40)
     s.exec(delete(Login).where(Login.expires<now()))
     s.add(Login(account=account.id,token=digest(token),expires=now()+timedelta(days=7)))
     s.commit()
-    response.set_cookie('studio',token,httponly=True,samesite='strict',max_age=604800)
+    response.set_cookie('studio',token,httponly=True,secure=hosted,samesite='strict',max_age=604800)
     return {'role':account.role}
 
 
@@ -90,6 +125,6 @@ def sign(operation:str, data:Credentials,response:Response,s:Session=Depends(db)
 def logout(request:Request,response:Response,s:Session=Depends(db)):
     s.exec(delete(Login).where(Login.token==digest(request.cookies.get('studio',''))))
     s.commit()
-    response.delete_cookie('studio')
+    response.delete_cookie('studio',secure=hosted,httponly=True,samesite='strict')
     return {'ok':True}
 

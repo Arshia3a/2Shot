@@ -1,0 +1,12 @@
+**
+!backend/
+!backend/**
+!ui/
+!ui/**
+!package.json
+!package-lock.json
+!tsconfig.json
+!requirements.txt
+!Vazirmatn.ttf
+!director.png
+backend/**/__pycache__/

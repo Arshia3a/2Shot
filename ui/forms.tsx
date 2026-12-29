@@ -11,7 +11,7 @@ const schemas:Record<string,string>={
   comments:'note:area!',team:'employee!',units:'department!',dependencies:'requires!',
   users:'username! password:password! role!',
   review:'decision! note:area!',move:'note:area',
-  submit:'note:area url:url uploads:file',attach:'uploads:file!',
+  submit:'note:area url:url uploads:file',attach:'link_name url:url uploads:file',
   remove:'',archive:'',work:'actual:number progress:slider'
 }
 const labels:Record<string,string>={
@@ -19,7 +19,7 @@ const labels:Record<string,string>={
   dependency:'Previous stage',requires:'Prerequisite task',position:'Order',gate:'Director approval required',
   estimate:'Estimated hours',actual:'Actual hours',seconds:'Duration (seconds)',progress:'Progress',
   job:'Job title',bio:'Biography',category:'Experience level',employment:'Employment type',
-  photo:'Photo URL',due:'Due date',url:'External file URL',uploads:'Select files',schedule:'Scheduled publication',
+  photo:'Photo URL',due:'Due date',url:'Google Drive or external URL',link_name:'Link title',uploads:'Select files',schedule:'Scheduled publication',
   instagram:'Instagram Reel URL',youtube:'YouTube Shorts URL',notes:'Notes',note:'Notes',role:'Account role'
 }
 const priority=['Low','Normal','High','Urgent']
@@ -45,7 +45,7 @@ const links:Record<string,string[]>={team:['project'],units:['project'],dependen
     employee:'عضو تیم',dependency:'مرحلهٔ پیش‌نیاز',gate:'نیازمند تأیید کارگردان',project:'پروژه',
     stage:'مرحله',reviewer:'بازبین',estimate:'برآورد ساعت',actual:'ساعت واقعی',progress:'پیشرفت',
     end:'پایان',requires:'وظیفهٔ پیش‌نیاز',username:'نام کاربری',password:'رمز عبور',role:'نقش حساب',
-    decision:'نظر بازبین',url:'نشانی فایل',uploads:'انتخاب فایل‌ها'
+    decision:'نظر بازبین',url:'نشانی فایل',link_name:'عنوان لینک',uploads:'انتخاب فایل‌ها'
   }
 export function Editor({popup,close}:{popup:Popup,close:()=>void}){
   const {d,send,go,lead,admin}=useStudio()
@@ -56,16 +56,17 @@ export function Editor({popup,close}:{popup:Popup,close:()=>void}){
     users:'Set login and role',move:'Change status',review:'Review submission',submit:'Submit for review',attach:'Attach files',dependencies:'Add dependency',
     comments:'Add comment',archive:'Archive project',remove:'Remove link',team:'Add team member',units:'Link department'
   } as any)[kind]
-  const [v,set]=useState<Record<string,any>>({manager:d.me,reviewer:d.me,role:'Employee',priority:'Normal',decision:action||'Approved',...row,...kind==='review'?{note:'',decision:''}:{}})
+  const directorAssignee=kind==='tasks'&&d.singleUser&&d.role==='Director'?d.me:''
+  const [v,set]=useState<Record<string,any>>({employee:directorAssignee,manager:d.me,reviewer:d.me,role:'Employee',priority:'Normal',decision:action||'Approved',...row,...kind==='review'?{note:'',decision:''}:{}})
   const [error,fail]=useState('')
   const [busy,wait]=useState(false)
   const [progress,track]=useState(-1)
   const [uploads,select]=useState<File[]>([])
   function update(key:string,val:any){
     const next={...v,[key]:val}
-    if(key==='project'&&kind==='tasks'){next.stage='';next.employee=''}
-    if(key==='stage'){next.department=find(d,'pipeline',val)?.department||'';next.employee=''}
-    if(key==='department')next.employee=''
+    if(key==='project'&&kind==='tasks'){next.stage='';next.employee=directorAssignee}
+    if(key==='stage'){next.department=find(d,'pipeline',val)?.department||'';next.employee=directorAssignee}
+    if(key==='department')next.employee=directorAssignee
     set(next)
   }
   const projectStages=rows(d,'pipeline').filter(st=>st.project===row.id)
@@ -93,7 +94,7 @@ export function Editor({popup,close}:{popup:Popup,close:()=>void}){
         if(key==='requires'&&rows(d,'dependencies').some(x=>x.task===v.task&&x.requires===r.id))return false
         if(key==='employee'&&kind==='calendar'&&d.role==='Supervisor')return r.department===find(d,'employees',d.me)?.department
         if(['stage','dependency','requires'].includes(key))return r.project===v.project && r.id!==row.id && r.id!==row.task
-        if(key==='employee' && ['tasks','pipeline'].includes(kind))return (r.department===v.department && r.status==='Active')||r.id===value
+        if(key==='employee' && ['tasks','pipeline'].includes(kind))return ((r.department===v.department || r.id===directorAssignee) && r.status==='Active')||r.id===value
         if(key==='supervisor' && kind==='employees')return r.id!==row.id
         if(key==='department')return !r.archived||r.id===value
         return true
@@ -102,7 +103,9 @@ export function Editor({popup,close}:{popup:Popup,close:()=>void}){
     }else if(type==='toggle')return <Toggle key={key} value={!!v[key]} label={label} onChange={b=>update(key,b)}/>
     else if(type==='slider')content=<Slider value={+value} set={n=>update(key,n)}/>
     else if(type==='area')content=<textarea {...props} rows={3} dir="auto"/>
-    else if(type==='file')content=<input type="file" multiple required={required} onChange={e=>select(Array.from(e.target.files||[]))}/>
+    else if(type==='file')content=<><input type="file" multiple required={required}
+      accept={d.hosted?'.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm':undefined} onChange={e=>select(Array.from(e.target.files||[]))}/>
+      {d.hosted&&<small>Preview files only · 8 MiB per file. Use a Drive link for originals.</small>}</>
     else content=<input {...props} type={type} dir="auto" minLength={type==='password'?8:undefined} autoComplete={type==='password'?'new-password':'off'}
       min={type==='number'?0:undefined} step={type==='number'?'any':undefined}
       value={type==='datetime-local'&&value&&value.length>16?isoInput(value):value}/>
@@ -115,6 +118,7 @@ export function Editor({popup,close}:{popup:Popup,close:()=>void}){
     fd.set('submission',String(kind==='submit'))
     fd.set('note',v.note||'')
     fd.set('url',v.url||'')
+    fd.set('link_name',v.link_name||'')
     for(const f of uploads)fd.append('uploads',f)
     return new Promise((resolve,reject)=>{
       const xhr=new XMLHttpRequest()
@@ -186,7 +190,7 @@ export function Editor({popup,close}:{popup:Popup,close:()=>void}){
       {error&&<p className="error" role="alert">{error}</p>}
       <footer><button type="button" onClick={close} disabled={busy}>{language?'انصراف':'Cancel'}</button>
       {kind==='archive'||kind==='remove'?<Hold label={'Hold to '+(kind==='archive'?'archive':'remove')} commit={()=>save()}/>:
-        <Action label={kind==='submit'?'Submit for review':kind==='move'?action:kind==='attach'?'Upload':language?'ذخیره':'Save'} progress={progress} busy={busy}/>}</footer>
+        <Action label={kind==='submit'?'Submit for review':kind==='move'?action:kind==='attach'?'Save attachment':language?'ذخیره':'Save'} progress={progress} busy={busy}/>}</footer>
     </form>}</Dialog>
   }
 

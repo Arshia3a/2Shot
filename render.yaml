@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: 2shot-studio
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: STUDIO_MODE
+        value: hosted
+      - key: DATABASE_URL
+        sync: false
+      - key: CLOUDINARY_URL
+        sync: false
+      - key: STUDIO_SETUP_TOKEN
+        generateValue: true

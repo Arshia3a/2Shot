@@ -1,6 +1,5 @@
 {
   "dependencies": {
-    "@embedded-postgres/windows-x64": "17.12.0-beta.19",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
@@ -8,5 +7,12 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "7.1.2"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && esbuild ui/app.tsx --bundle --minify --outfile=dist/studio.js && node -e \"require('node:fs').copyFileSync('ui/studio.css', 'dist/studio.css')\""
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/windows-x64": "17.12.0-beta.19"
   }
 }

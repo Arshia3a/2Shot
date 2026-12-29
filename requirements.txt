@@ -6,3 +6,5 @@ psycopg[binary]>=3.2,<4
 python-multipart>=0.0.20
 pytest>=8,<10
 httpx>=0.28,<0.29
+sqlmodel>=0.0.24,<0.1
+cloudinary>=1.44,<2

@@ -35,7 +35,7 @@ function route():Screen{
 function Logo(){
   return <div className="brand" dir="ltr"><span><Clapperboard/></span><div><b>2Shot</b><small>ANIMATION STUDIO</small></div></div>
 }
-function Login({first,done}:{first:boolean,done:()=>Promise<void>}){
+function Login({first,needsToken,done}:{first:boolean,needsToken:boolean,done:()=>Promise<void>}){
   const [busy,set]=useState(false)
   const [err,fail]=useState('')
   return <div className="welcomePage"><section><Logo/>
@@ -46,10 +46,11 @@ function Login({first,done}:{first:boolean,done:()=>Promise<void>}){
       set(true);fail('')
       try{await api('auth/'+(first?'setup':'login'),body);await done()}catch(e){fail((e as Error).message)}finally{set(false)}
     }}><h1>{first?'Set up your studio':'Welcome back'}</h1>
-    <p>{first?'Create your local director account.':'Sign in to your studio.'}</p>
+    <p>{first?'Create the director account.':'Sign in to your studio.'}</p>
     {first&&<label>Director name · نام کارگردان<input required dir="auto" name="name" autoComplete="name" maxLength={120}/></label>}
+    {first&&needsToken&&<label>Setup token · کد راه‌اندازی<input name="setup_token" type="password" required autoComplete="off" maxLength={256}/></label>}
     <label>Username · نام کاربری<input name="username" required dir="auto" minLength={2} maxLength={64} autoComplete="username"/></label>
-    <label>Password · رمز عبور<input type="password" name="password" required minLength={8} placeholder="8+ characters" autoComplete={first?'new-password':'current-password'}/></label>
+    <label>Password · رمز عبور<input type="password" name="password" required minLength={first&&needsToken?12:8} maxLength={128} autoComplete={first?'new-password':'current-password'}/></label>
     {err&&<p role="alert" className="error">{err}</p>}
     <Action label={first?'Create studio':'Sign in'} busy={busy} progress={-1}/></form>
   </section></div>
@@ -58,6 +59,7 @@ function App(){
   const [d,store]=useState<State>()
   const [screen,view]=useState<Screen>(route)
   const [auth,setAuth]=useState('loading')
+  const [needsToken,requireToken]=useState(false)
   const [popup,dialog]=useState<Popup>()
   const [query,search]=useState('')
   const [mobile,menu]=useState(false)
@@ -96,8 +98,8 @@ function App(){
   function expired(){stamp.current++;store(undefined);dialog(undefined);setAuth('login');search('');menu(false)}
   async function begin(){
     try{
-      const {setup}=await api('auth/status')
-      if(setup)setAuth('setup')
+      const {setup,setupToken}=await api('auth/status')
+      if(setup){requireToken(setupToken);setAuth('setup')}
       else await refresh()
     }catch(e){if((e as Error).message!=='Please sign in')fail((e as Error).message)}
   }
@@ -109,8 +111,10 @@ function App(){
   },[])
   useEffect(()=>{
     if(!d)return
-    const timer=setInterval(()=>{if(!document.hidden&&!popup)refresh().catch(e=>fail(e.message))},30000)
-    return ()=>clearInterval(timer)
+    const sync=()=>{if(!document.hidden&&!popup)refresh().catch(e=>fail(e.message))}
+    const timer=setInterval(sync,30000)
+    window.addEventListener('focus',sync)
+    return ()=>{clearInterval(timer);window.removeEventListener('focus',sync)}
   },[auth,popup])
   useEffect(()=>{
     const html=document.documentElement
@@ -126,7 +130,7 @@ function App(){
     return ()=>window.removeEventListener('keydown',close)
   },[key,lang])
   if(!d||!me)return auth==='loading'?<div className="skeleton" role="status">{error?<button onClick={()=>location.reload()}>{error} · Retry</button>:<><div/><div/><div/><div/></>}</div>:
-    <Login first={auth==='setup'} done={refresh}/>
+    <Login first={auth==='setup'} needsToken={needsToken} done={refresh}/>
   const logout=async()=>{await api('auth/session',undefined,'DELETE');expired();go('dashboard')}
   const unread=rows(d,'notifications').filter(n=>!n.seen)
   const history=rows(d,'activity').filter(a=>rows(d,'notifications').some(n=>n.activity===a.id))

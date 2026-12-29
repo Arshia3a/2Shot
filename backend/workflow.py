@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 from sqlmodel import select
 from .access import require, management
 from .db import departments, pipeline
+from .settings import single_user
 from .models import (Activity, Notification, Calendar, Employee, Task, Stage, Unit, Department,
                      Project, Member, Dependency, Deliverable, Review, now)
 
@@ -86,7 +87,10 @@ def valid_dates(row):
 
 def check_links(url,allowed=None):
     if url:
-        parts=urlsplit(url)
+        try:
+            parts=urlsplit(url)
+        except ValueError:
+            require(False, 'Invalid web address', 422)
         require(parts.scheme in ('http','https') and parts.hostname and
                 (not allowed or (parts.scheme=='https' and parts.hostname in allowed and parts.path.strip('/'))),
                 'Invalid web address',422)
@@ -132,7 +136,7 @@ def check_chain(graph):
         visit(key,set())
 
 
-def configure(s,row,kind):
+def configure(s,row,kind,actor):
     if kind=='team':
         get(s,Employee,row.employee)
     elif kind=='units':
@@ -172,7 +176,9 @@ def configure(s,row,kind):
             require(not get(s,Department,row.department).archived,'Department archived',409)
         if row.employee:
             e=get(s,Employee,row.employee)
-            require(e.department==row.department and e.status=='Active','Choose an available department member',409)
+            own_work = single_user and actor.role == 'Director' and e.id == actor.employee
+            require((e.department==row.department or own_work) and e.status=='Active',
+                    'Choose an available department member',409)
             conflicts=related(s,Calendar,employee=e.id,kind='Leave')
             if row.start and row.due:
                 require(not any(c.start.date()<=row.start and c.end.date()>=row.due for c in conflicts),

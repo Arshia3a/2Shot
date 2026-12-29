@@ -413,3 +413,11 @@ html[dir=rtl] .hero .primary svg{transform:scaleX(-1)}
   .welcomePage section{padding:14px}
   .welcomePage form{min-width:0}
 }
+
+.asset img,.asset video{
+  display:block;
+  max-width:100%;
+  max-height:24rem;
+  margin-inline:auto;
+  border-radius:.5rem;
+}

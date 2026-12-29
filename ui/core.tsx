@@ -1,5 +1,5 @@
 import React,{useLayoutEffect,useRef,useState,useEffect,useContext,createContext,ReactNode} from 'react'
-import {Heart,LoaderCircle,X,MoreHorizontal,Search,FileDown} from 'lucide-react'
+import {Heart,LoaderCircle,X,MoreHorizontal,Search,FileDown,Link} from 'lucide-react'
 
 export type Item={id:string;[key:string]:any}
 export type State={me:string;role:string;taskFlow:Record<string,string[]>;stageFlow:Record<string,string[]>} & Record<string,any>
@@ -137,7 +137,16 @@ export function Action({label,busy,progress}:{label:string,busy:boolean,progress
     {busy?<><progress aria-label="Saving" max={100} value={progress>=0?progress:undefined}/>{progress>=0?progress+'%':<LoaderCircle className="spin"/>}</>:label}</button>
 }
 export function Assets({items}:{items:Item[]}){
-  return <>{items.map(a=><a className="line" key={a.id} href={'/api/v1/deliverables/'+a.id+'/download'} download><FileDown/>{a.name}<small>{Math.ceil(a.size/1024)} KB</small></a>)}</>
+  return <>{items.map(asset=>{
+    if(asset.url)return <a className="line" key={asset.id} href={asset.url} target="_blank" rel="noreferrer"><Link/>{asset.name}</a>
+    const url='/api/v1/deliverables/'+asset.id+'/download'
+    const preview=url+'?inline=true'
+    return <div key={asset.id} className="asset">
+      {asset.media_type?.startsWith('image/')&&<img src={preview} loading="lazy" alt={asset.name}/>}
+      {asset.media_type?.startsWith('video/')&&<video src={preview} controls playsInline preload="metadata" aria-label={asset.name}/>}
+      <a className="line" href={url} download><FileDown/>{asset.name}<small>{Math.ceil(asset.size/1024)} KB</small></a>
+    </div>
+  })}</>
 }
 export function Blank({children}:{children:ReactNode}){return <p className="blank">{children}</p>}
 export function Badge({status}:{status:string}){

@@ -1,11 +1,12 @@
-import os
 from pathlib import Path
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
 from sqlmodel import create_engine, Session, select
 from .models import Department
+from .settings import database_url
 
-engine = create_engine(os.environ['DATABASE_URL'],pool_pre_ping=True)
+engine = create_engine(database_url(),pool_pre_ping=True)
 departments = ['Executive Management','Production Management','Story and Script','Character Design',
                'Concept Art','Storyboard and Layout','3D Modeling','Rigging','Animation','AI Video Production',
                'Lighting and Rendering','Editing and Post-production','Sound Design','Quality Control',
@@ -19,12 +20,13 @@ def migrate():
     cfg=Config()
     cfg.set_main_option('script_location',str(Path(__file__).parent/'migrations'))
     with engine.begin() as conn:
+        conn.execute(text('SELECT pg_advisory_xact_lock(825002)'))
         cfg.attributes['connection']=conn
         command.upgrade(cfg,'head')
-    with Session(engine) as s:
-        if not s.exec(select(Department)).first():
-            s.add_all([Department(name=n) for n in departments])
-            s.commit()
+        with Session(conn) as s:
+            if not s.exec(select(Department)).first():
+                s.add_all([Department(name=n) for n in departments])
+                s.flush()
 
 def db():
     with Session(engine,expire_on_commit=False) as s:

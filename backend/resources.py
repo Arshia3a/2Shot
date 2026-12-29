@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from .models import (Department, Employee, Project, Stage, Task, Calendar, Member, Unit,
                      Dependency, Comment, Favorite, Account, Login, now)
 from .db import db
+from .settings import single_user
 from .access import user, management, require, NewAccount, roles, hash_password
 from .workflow import (configure, get, related, emit, leads, visible, accessible,
                        seed_stages, transition, TASK_FLOW, STAGE_FLOW)
@@ -127,7 +128,7 @@ def write(kind,data,s,u,ident=None):
         p=get(s,Project,row.project)
         require(kind in ('comments','favorites') or p.status not in ('Archived','Completed'),'Reopen project first',409)
     with s.no_autoflush:
-        configure(s,row,kind)
+        configure(s,row,kind,u)
     s.add(row)
     s.flush()
     if kind=='projects' and not ident:
@@ -223,7 +224,7 @@ def move(collection:str,ident:UUID,data:Move,s:DB,u:User):
 
 @api.post('/users',tags=['Accounts'])
 def provision(data:NewAccount,s:DB,u:User):
-    require(u.role=='Director' and data.role in roles)
+    require(not single_user and u.role=='Director' and data.role in roles)
     emp=get(s,Employee,data.employee)
     ac=s.exec(select(Account).where(Account.employee==emp.id)).first()
     if ac:

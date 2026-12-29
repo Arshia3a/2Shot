@@ -1,5 +1,8 @@
+import atexit
 import os
+import ssl
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from sqlalchemy.engine import make_url
 
@@ -16,14 +19,31 @@ if hosted and setup_token and len(setup_token) < 32:
     raise RuntimeError('The setup token must have at least 32 characters.')
 
 
+def database_ca():
+    pem = os.getenv('STUDIO_DB_CA_PEM')
+    if not pem:
+        ca = Path(os.getenv('STUDIO_DB_CA_FILE', '/etc/secrets/aiven-ca.pem'))
+        if not ca.is_file():
+            raise RuntimeError('Configure the Aiven CA with STUDIO_DB_CA_FILE or STUDIO_DB_CA_PEM.')
+        return ca
+
+    pem = pem.replace(r'\n', '\n').strip()
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=pem)
+    except (ssl.SSLError, ValueError):
+        raise RuntimeError('STUDIO_DB_CA_PEM must contain the Aiven CA certificate.') from None
+    directory = TemporaryDirectory(prefix='2shot-ca-')
+    atexit.register(directory.cleanup)
+    ca = Path(directory.name) / 'aiven-ca.pem'
+    ca.write_text(pem + '\n', encoding='ascii')
+    return ca
+
+
 def database_url():
     url = make_url(os.environ['DATABASE_URL']).set(drivername='postgresql+psycopg')
     if hosted:
-        ca = Path(os.getenv('STUDIO_DB_CA_FILE', '/etc/secrets/aiven-ca.pem'))
-        if not ca.is_file():
-            raise RuntimeError('Add the Aiven CA certificate as a Render secret file.')
         url = url.update_query_dict({
-            'sslmode': 'verify-full', 'sslrootcert': str(ca),
+            'sslmode': 'verify-full', 'sslrootcert': str(database_ca()),
             'connect_timeout': '10',
         })
     return url

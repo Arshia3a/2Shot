@@ -25,6 +25,7 @@ assert.ok(moveMark(m,99,-99,size).points.every(q=>q.x>=0&&q.x<=1&&q.y>=0&&q.y<=1
 const text:Mark={...mark,kind:'text',points:[{x:.2,y:.2},{x:.5,y:.4}],text:'سلام\nHello',font_size:.035,rotation:12}
 const rendered=renderToStaticMarkup(<svg>{renderMark(text,size)}</svg>)
 assert.match(rendered,/<foreignObject/);assert.match(rendered,/white-space:pre-wrap/);assert.match(rendered,/سلام/);assert.match(rendered,/rotate\(12 /)
+const flatText={...text,rotation:0};const wider=resizeMark(flatText,'e',{x:.62,y:.3},size);assert.ok(wider.font_size!>flatText.font_size!);const narrower=resizeMark(flatText,'w',{x:.35,y:.3},size);assert.ok(narrower.font_size!<flatText.font_size!);
 const legacy:Mark={...text,points:[text.points[0]],rotation:undefined,font_size:undefined}
 assert.match(renderToStaticMarkup(<svg>{renderMark(legacy,size)}</svg>),/<text/);assert.equal(resizeMark(legacy,'se',{x:.6,y:.5},size).points.length,2)
 console.log('annotation geometry and rendering tests passed')

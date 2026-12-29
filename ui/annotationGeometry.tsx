@@ -83,7 +83,9 @@ export function resizeMark(mark:Mark,handle:Handle,pointer:Point,size:Size):Mark
    x:offset.x+left+(q.x-b.x)/Math.max(b.w,1e-9)*newBounds.w,
    y:offset.y+top+(q.y-b.y)/Math.max(b.h,1e-9)*newBounds.h
  }))
- return {...mark,points:fit(scaled),...(mark.kind==='text'?{font_size:clamp(fontSizeFor(mark,size)/minSize(size)*newBounds.h/b.h,.005,.3)}:{})}
+ const sx=newBounds.w/b.w,sy=newBounds.h/b.h
+ const factor=handle==='e'||handle==='w'?sx:handle==='n'||handle==='s'?sy:Math.sqrt(sx*sy)
+ return {...mark,points:fit(scaled),...(mark.kind==='text'?{font_size:clamp(fontSizeFor(mark,size)/minSize(size)*factor,.005,.3)}:{})}
 }
 
 /** Pointer angles must be measured in the media's pixel axes, not normalized axes. */

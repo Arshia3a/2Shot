@@ -114,7 +114,7 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,i
  const total=doc.fps&&duration?Math.max(1,Math.round(duration*doc.fps/1000)):0
  const frame=doc.fps!==null&&total?frameAt(ms,doc.fps,total):null
  function step(n:number){if(!doc.fps||frame===null)return;seek(frameSeek(clamp(frame+n,0,total-1),doc.fps))}
- const visible=(m:Mark)=>!video||(m.time_ms!==null&&(doc.fps?frameAt(m.time_ms,doc.fps,total)===frame:Math.abs(m.time_ms-ms)<22))
+ const visible=(m:Mark)=>!video||(m.time_ms!==null&&(doc.fps&&total?frameAt(m.time_ms,doc.fps,total)===frame:Math.abs(m.time_ms-ms)<22))
  const selectedMark=doc.marks.find(m=>m.id===selected&&visible(m))
  function edit(patch:Partial<Mark>){if(selectedMark)commit({...current.current,marks:current.current.marks.map(m=>m.id===selected?{...m,...patch}:m)})}
  function remove(){if(selectedMark){finishText();commit({...current.current,marks:current.current.marks.filter(m=>m.id!==selected)});setSelected(null)}}
@@ -128,7 +128,7 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,i
    }
    const el=dialog.current;el?.addEventListener('keydown',key);return()=>el?.removeEventListener('keydown',key)
  },[doc,frame,total,selectedMark,video,closing])
- function point(e:React.PointerEvent):Point{const r=svg.current!.getBoundingClientRect();return {x:round(clamp((e.clientX-r.left)/r.width)),y:round(clamp((e.clientY-r.top)/r.height))}}
+ function point(e:React.PointerEvent,unbounded=false):Point{const r=svg.current!.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;return {x:round(unbounded?x:clamp(x)),y:round(unbounded?y:clamp(y))}}
  function textBox(a:Point,b:Point):Point[]{
    let x=Math.min(a.x,b.x),y=Math.min(a.y,b.y),w=Math.abs(a.x-b.x),h=Math.abs(a.y-b.y)
    if(w<.018)w=.28;if(h<.018)h=.10;w=Math.min(w,1);h=Math.min(h,1);x=clamp(x,0,1-w);y=clamp(y,0,1-h)
@@ -148,8 +148,8 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,i
  }
  function start(e:React.PointerEvent<SVGSVGElement>){
    if(!loaded||!canEdit||!ready||e.button!==0||playing||seeking||closing||editingText.current)return
-   e.preventDefault();const p=point(e),target=e.target as Element
-   const h=target.closest('[data-handle]')?.getAttribute('data-handle') as Handle|'rotate'|null
+   e.preventDefault();const target=e.target as Element
+   const h=target.closest('[data-handle]')?.getAttribute('data-handle') as Handle|'rotate'|null,p=point(e,!!h)
    if(h&&selectedMark){
      drag.current={mode:h==='rotate'?'rotate':'resize',original:selectedMark,latest:selectedMark,start:p,...h==='rotate'?{}:{handle:h}};setDrawing(selectedMark)
    }else if(tool==='select'){
@@ -170,11 +170,11 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,i
    if(m.kind==='pen'){const points=d.latest.points;if(points.length>=900||distance(points[points.length-1],p)<.002)return d.latest;return {...m,points:[...points,p]}}
    return {...m,points:[d.start,p]}
  }
- function move(e:React.PointerEvent<SVGSVGElement>){const d=drag.current;if(!d)return;d.latest=transform(d,point(e));setDrawing(d.latest)}
+ function move(e:React.PointerEvent<SVGSVGElement>){const d=drag.current;if(!d)return;d.latest=transform(d,point(e,d.mode==='rotate'||d.mode==='resize'));setDrawing(d.latest)}
  function end(e:React.PointerEvent<SVGSVGElement>){
    const d=drag.current;drag.current=null;setDrawing(null);if(!d)return
    try{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)}catch{}
-   const m=transform(d,point(e))
+   const m=transform(d,point(e,d.mode==='rotate'||d.mode==='resize'))
    if(d.mode!=='draw'){commit({...current.current,marks:current.current.marks.map(x=>x.id===m.id?m:x)});setSelected(m.id);return}
    if(m.kind==='text'){
      const points=textBox(m.points[0],m.points.at(-1)!),h=(points[1].y-points[0].y)*size.h
@@ -206,7 +206,7 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,i
       {drawing&&drawing.kind==='text'&&drag.current?.mode!=='draw'&&render(drawing)}
       {canEdit&&!playing&&!textEdit&&activeHandle&&(drawing?drag.current?.mode!=='draw':true)&&<HandleBox mark={activeHandle} size={size} scale={scale}/>}
       {textEdit&&textBounds&&<g transform={rotationTransform(textEdit,size)}><foreignObject x={textBounds.x*size.w} y={textBounds.y*size.h} width={Math.max(1,textBounds.w*size.w)} height={Math.max(1,textBounds.h*size.h)} className="annotation-text-editor" onPointerDown={e=>e.stopPropagation()}>
-       <textarea ref={textarea} aria-label="Edit text on image" dir="auto" lang={/[\u0600-\u06ff]/.test(textEdit.text)?'fa':'en'} maxLength={300} value={textEdit.text} style={{fontSize:textPixel+'px',color:textEdit.color,fontFamily:'Vazir, Segoe UI, sans-serif'}} onChange={e=>changeText(e.target.value)} onBlur={finishText} onKeyDown={e=>{if(e.key==='Escape'||(e.key==='Enter'&&(e.ctrlKey||e.metaKey))){e.preventDefault();e.stopPropagation();finishText()}}} placeholder="Type here…"/>
+       <textarea ref={textarea} aria-label="Edit text on image" dir="auto" lang={/[\u0600-\u06ff]/.test(textEdit.text)?'fa':'en'} maxLength={300} value={textEdit.text} style={{fontSize:textPixel+'px',color:textEdit.color,fontFamily:'Vazirmatn, Segoe UI, sans-serif'}} onChange={e=>changeText(e.target.value)} onBlur={finishText} onKeyDown={e=>{if(e.key==='Escape'||(e.key==='Enter'&&(e.ctrlKey||e.metaKey))){e.preventDefault();e.stopPropagation();finishText()}}} placeholder="Type here…"/>
       </foreignObject></g>}
      </svg>
      </div>

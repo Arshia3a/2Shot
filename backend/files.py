@@ -1,7 +1,7 @@
 from pathlib import Path
 from uuid import UUID
 from typing import Annotated
-from fastapi import UploadFile, Form, File, APIRouter
+from fastapi import UploadFile, Form, File, APIRouter, Response
 from sqlalchemy import func
 from sqlmodel import select
 from .models import Asset, Deliverable, Task, Project, now
@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from urllib.parse import urlsplit
 from .settings import hosted
 from .storage import CloudStore, LocalStore
+from .video_timing import video_timing
 import os
 
 files=APIRouter(prefix='/api/v1',tags=['Deliverables and reviews'])
@@ -73,6 +74,16 @@ def upload(s:DB,u:User,project:Annotated[UUID,Form()],task:Annotated[UUID|None,F
                 store.remove(asset)
         raise
     return {'version':version,'assets':[asset.id for asset in created]}
+
+
+@files.get('/deliverables/{ident}/timing')
+def timing(ident:UUID,s:DB,u:User,response:Response):
+    asset=get(s,Asset,ident)
+    require(accessible(s,u,get(s,Task,asset.task)) if asset.task else asset.project in visible(s,u))
+    require(asset.storage in ('cloudinary','local') and asset.media_type.startswith('video/'),
+            'Choose an uploaded video preview',404)
+    response.headers['Cache-Control']='private, no-store'
+    return video_timing(asset,local_store,cloud_store)
 
 
 @files.get('/deliverables/{ident}/download')

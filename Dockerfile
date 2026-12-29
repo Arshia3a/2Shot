@@ -11,10 +11,10 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=10000
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home studio
-COPY backend ./backend
-COPY ui/index.html ./ui/index.html
-COPY Vazirmatn.ttf director.png ./
-COPY --from=ui /app/dist ./dist
+COPY --chown=studio:studio backend ./backend
+COPY --chown=studio:studio ui/index.html ./ui/index.html
+COPY --chown=studio:studio Vazirmatn.ttf director.png ./
+COPY --from=ui --chown=studio:studio /app/dist ./dist
 USER studio
 EXPOSE 10000
 CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port \"$PORT\" --no-proxy-headers"]

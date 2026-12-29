@@ -24,7 +24,7 @@ base=Path(__file__).resolve().parents[1]
 
 def frontend_revision():
     digest=sha256()
-    for filename in ('studio.js','studio.css'):
+    for filename in ('studio.js','studio.css','favicon.svg','favicon.ico'):
         path=base/'dist'/filename
         if path.exists():digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
@@ -86,7 +86,7 @@ async def protect(request:Request,call_next):
         response.headers['Strict-Transport-Security']='max-age=31536000'
     if request.url.path.startswith('/api'):
         response.headers['Cache-Control']='no-store'
-    elif request.url.path in ('/static/studio.js','/static/studio.css'):
+    elif request.url.path in ('/static/studio.js','/static/studio.css','/static/favicon.svg','/static/favicon.ico'):
         # A browser must see the new build immediately, even after an older
         # unversioned static resource was granted heuristic freshness.
         response.headers['Cache-Control']='public, max-age=31536000, immutable' if request.query_params.get('v')==frontend_version else 'no-cache'
@@ -116,9 +116,14 @@ def health():
 @app.get('/',include_in_schema=False)
 def home():
     markup=(base/'ui/index.html').read_text(encoding='utf-8')
-    for filename in ('studio.js','studio.css'):
+    for filename in ('studio.js','studio.css','favicon.svg','favicon.ico'):
         markup=markup.replace('/static/'+filename,'/static/'+filename+'?v='+frontend_version)
     return HTMLResponse(markup,headers={'Cache-Control':'no-store'})
+
+
+@app.get('/favicon.ico',include_in_schema=False)
+def favicon():
+    return FileResponse(base/'dist/favicon.ico',media_type='image/x-icon',headers={'Cache-Control':'no-cache'})
 
 
 @app.get('/font.ttf',include_in_schema=False)

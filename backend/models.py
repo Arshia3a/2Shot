@@ -197,3 +197,13 @@ class AgentExecution(Record, table=True):
     agent: UUID = Field(foreign_key='agentidentity.id')
     description: str
 
+
+
+class MediaReview(SQLModel, table=True):
+    """An overlay belongs to an immutable asset; its version is derived from Asset."""
+    asset: UUID = Field(primary_key=True, foreign_key='asset.id', ondelete='CASCADE')
+    revision: int = 0
+    fps: float | None = None
+    marks: list = Field(default_factory=list, sa_type=JSONB)
+    editor: UUID | None = Field(None, foreign_key='employee.id')
+    updated: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))

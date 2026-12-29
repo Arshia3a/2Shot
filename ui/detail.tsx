@@ -92,7 +92,7 @@ function Discussion({target}:{target:Record<string,string>}){
     {!comments.length&&<Blank>No comments</Blank>}</section>
 }
 export function Detail({screen}:{screen:Screen}){
-  const {d,go,admin,lead,open}=useStudio()
+  const {d,go,admin,lead,open,send}=useStudio()
   const {key,id,filter}=screen
   const [tab,set]=useState(filter||'Overview')
   const r=find(d,key,id!)!
@@ -122,6 +122,7 @@ export function Detail({screen}:{screen:Screen}){
       {canEdit&&!(task&&[review,'Approved','Completed','Cancelled'].includes(r.status))&&<button onClick={()=>open(key,r)}>Edit</button>}
       {person&&!d.singleUser&&d.role==='Director'&&id!==d.me&&<button onClick={()=>open('users',{employee:id,username:account?.username,role:account?.role||'Employee'})}>{account?.role||'Set login'}</button>}
       {project&&admin&&r.status!=='Archived'&&<button onClick={()=>open('archive',r)}>Archive</button>}
+      {project&&d.role==='Director'&&r.status==='Archived'&&<button onClick={async()=>{const confirm=window.prompt('Permanent deletion of this archived project and all its dependent records. Type the exact project name to confirm:');if(confirm!==r.name)return;try{await send('projects/'+r.id+'/purge',{name:confirm});go('projects')}catch(e:any){window.alert(e.message)}}}>Permanently delete</button>}
       {task&&!closed&&r.employee===d.me&&!admin&&r.status==='In Progress'&&<button onClick={()=>open('work',r)}>Update work</button>}
       {task&&<Actions r={r} collection="tasks"/>}
     </div></div>

@@ -1,4 +1,5 @@
 import React,{useLayoutEffect,useRef,useState,useEffect,useContext,createContext,ReactNode} from 'react'
+import {ReviewCanvas} from './mediaReview'
 import {Heart,LoaderCircle,X,MoreHorizontal,Search,FileDown,Link} from 'lucide-react'
 
 export type Item={id:string;[key:string]:any}
@@ -137,6 +138,13 @@ export function Action({label,busy,progress}:{label:string,busy:boolean,progress
     {busy?<><progress aria-label="Saving" max={100} value={progress>=0?progress:undefined}/>{progress>=0?progress+'%':<LoaderCircle className="spin"/>}</>:label}</button>
 }
 export function Assets({items}:{items:Item[]}){
+  const {d,open,admin,lead}=useStudio()
+  const [reviewAsset,setReviewAsset]=useState<Item|null>(null)
+  const v=reviewAsset?.version?find(d,'versions',reviewAsset.version):undefined
+  const project=reviewAsset?find(d,'projects',reviewAsset.project):undefined
+  const task=reviewAsset?.task?find(d,'tasks',reviewAsset.task):undefined
+  const canEdit=!!project&&active(project)&&(admin||!!task&&(lead(task.department)||task.employee===d.me||task.reviewer===d.me))
+  const decide=v&&project&&active(project)&&v.status===review&&task&&(admin||task.reviewer===d.me)&&!rows(d,'reviews').some(r=>r.version===v.id)
   return <>{items.map(asset=>{
     if(asset.url)return <a className="line" key={asset.id} href={asset.url} target="_blank" rel="noreferrer"><Link/>{asset.name}</a>
     const url='/api/v1/deliverables/'+asset.id+'/download'
@@ -144,9 +152,13 @@ export function Assets({items}:{items:Item[]}){
     return <div key={asset.id} className="asset">
       {asset.media_type?.startsWith('image/')&&<img src={preview} loading="lazy" alt={asset.name}/>}
       {asset.media_type?.startsWith('video/')&&<video src={preview} controls playsInline preload="metadata" aria-label={asset.name}/>}
+      {/^(image|video)\//.test(asset.media_type||'')&&<button className="review-launch" type="button" onClick={()=>setReviewAsset(asset)}>Annotate / Review</button>}
       <a className="line" href={url} download><FileDown/>{asset.name}<small>{Math.ceil(asset.size/1024)} KB</small></a>
     </div>
-  })}</>
+  })}{reviewAsset&&<ReviewCanvas key={reviewAsset.id} asset={reviewAsset}
+      title={v?(task?.name||'Shot')+' · v'+v.number:'Attachment · '+(project?.name||'Project')}
+      canEdit={canEdit} close={()=>setReviewAsset(null)} request={api}
+      reviewDecision={decide?()=>open('review',{id:v!.id,note:'',source:v!.note}):undefined}/>}</>
 }
 export function Blank({children}:{children:ReactNode}){return <p className="blank">{children}</p>}
 export function Badge({status}:{status:string}){

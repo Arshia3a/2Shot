@@ -10,6 +10,8 @@ from .access import auth
 from .resources import api
 from .queries import queries
 from .files import files, cloud_store
+from .media_review import media_reviews
+from .project_cleanup import cleanup
 from .db import engine, migrate
 from .settings import hosted, public_host, upload_limit
 
@@ -25,7 +27,7 @@ async def lifespan(app):
 
 
 app=FastAPI(title='2Shot Studio',version='1.0',lifespan=lifespan,docs_url='/api/v1/docs')
-for router in (auth,api,files,queries):
+for router in (auth,api,files,queries,media_reviews,cleanup):
     app.include_router(router)
 
 
@@ -46,6 +48,12 @@ async def protect(request:Request,call_next):
             return JSONResponse({'detail':'A bounded upload is required'},411)
         if int(length) > upload_limit:
             return JSONResponse({'detail':'Limit each request to 25 MB. Add large originals as Drive links.'},413)
+    if request.method == 'PUT' and request.url.path.startswith('/api/v1/media-reviews/'):
+        length = request.headers.get('content-length', '')
+        if not length.isdecimal():
+            return JSONResponse({'detail':'A bounded annotation request is required'},411)
+        if int(length) > 2 * 1024 * 1024:
+            return JSONResponse({'detail':'Annotation payload exceeds 2 MiB'},413)
     response=await call_next(request)
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'

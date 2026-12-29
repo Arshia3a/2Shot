@@ -32,6 +32,7 @@ class LocalStore:
                 asset.size += len(chunk)
                 target.write(chunk)
         require(asset.size, 'Empty upload', 422)
+        asset.media_type = formats.get(Path(asset.name).suffix.lower().lstrip('.'), '')
 
     def remove(self, asset):
         (self.root / str(asset.id)).unlink(missing_ok=True)
@@ -39,7 +40,8 @@ class LocalStore:
     def download(self, asset, inline):
         path = self.root / str(asset.id)
         require(path.is_file(), 'Missing file', 404)
-        return FileResponse(path, media_type='application/octet-stream', filename=asset.name)
+        return FileResponse(path, media_type=asset.media_type or 'application/octet-stream', filename=asset.name,
+                            content_disposition_type='inline' if inline and asset.media_type else 'attachment')
 
 
 class CloudStore:

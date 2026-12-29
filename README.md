@@ -44,3 +44,11 @@ Render یک سرویس Web رایگان را با `render.yaml` و `Dockerfile` 
 ### ساخت روی Linux
 
 `npm ci && npm run build` رابط را بررسی و بسته‌بندی می‌کند. آزمون موجود `tests/workflow_test.py` روی پایگاه دادهٔ آزمایشی جدا با نام `twoshot_checks` اجرا می‌شود. آزمون `tests/hosted_test.py` به یک PostgreSQL آزمایشی با TLS و نام `twoshot_hosted_qa` نیاز دارد و فراخوانی آپلود Cloudinary را شبیه‌سازی می‌کند. اجرای آزمون روی دادهٔ واقعی مجاز نیست.
+
+### Media Review (image and video annotations)
+
+Open **Annotate / Review** under any uploaded image/video preview in a project, task, or deliverable version. Draw with the pen, arrow, rectangle, ellipse or text; select/move marks, edit their comments/color/width, or delete. Undo/redo is local until **Save annotations**. Files are not changed; marks use relative coordinates, immutable asset IDs (and the linked deliverable version), timestamps and, for constant-FPS clips, zero-based frame numbers. Set the actual source FPS to enable frame stepping; variable-rate clips use presentation timestamps rather than an assumed exact frame number. Click a saved mark to seek to its time. Reopening loads annotations from PostgreSQL; a clean open editor checks for newer revisions periodically. Conflicting saves return 409 rather than silently overwriting a second device's work. The existing revision/approval workflow remains the source of truth.
+
+API: authenticated GET/PUT `/api/v1/media-reviews/{asset-id}` returns/accepts the overlay with revision. PUT validates the shape, timing and payload limits and checks the revision atomically. Migrations are additive and preserve existing data. Archived/completed project overlays are read-only. Only a Director can explicitly purge an archived project by confirming its exact name; this removes its linked records and attempts cleanup of its own stored previews but never deletes external Drive originals.
+
+For future MCP/agent/3D clients, use the existing versioned API and permissions (never direct DB access). Annotation writes, version decisions and publishing are separate actions; maintain least privilege, and require director confirmation for final approval/publishing. No agent or 3D integration is included here.

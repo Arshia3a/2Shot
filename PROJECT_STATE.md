@@ -52,3 +52,9 @@
 - مستندات [Back4app Containers](https://www.back4app.com/pricing/container-as-a-service) هزینهٔ ۰ دلار در ماه، ۲۵۶ مگابایت RAM، استقرار داکر از GitHub و امکان استفاده از Free بدون کارت را اعلام می‌کند. اجرای برنامه روی حساب مالک هنوز آزمایش نشده و اتصال خروجی کانتینر به PostgreSQL خارجی باید در استقرار واقعی بررسی شود.
 - در `backend/settings.py` گواهی CA آوین اکنون می‌تواند از متغیر محیطی `STUDIO_DB_CA_PEM` خوانده شود. هر دو مسیر گواهی فایل و PEM در آزمون حالت میزبانی با PostgreSQL آزمایشی و TLS موفق بودند. بررسی نام میزبان دیتابیس فعال است.
 - قدم بعدی ورود مالک به Back4app، ثبت تغییر کد روی شاخهٔ استقرار، تنظیم سرویس رایگان و آزمون روی دامنهٔ HTTPS میزبان است. Aiven و Cloudinary فعلی حفظ می‌شوند.
+
+## Stage 2 – media review
+- Added additive migration 003, version-scoped normalized overlays, authenticated GET/PUT API, optimistic revision checking, responsive review editor, frame/timecode controls, drawing tools, undo/redo and existing Review decision integration.
+- Added explicit Director-only archived-project permanent cleanup with exact-name confirmation; no automated destructive migration.
+- Source FPS is entered explicitly for constant-rate frame stepping; variable-frame-rate previews are identified by timestamps, not a guessed frame index.
+- Tested real isolated PostgreSQL with two independent authenticated sessions (create/edit/reload/delete/version separation/conflict and original-file integrity), workflow regressions and frontend build. Browser and production verification must follow deployment; do not treat local API tests as physical cross-device tests.

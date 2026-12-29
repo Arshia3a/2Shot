@@ -421,3 +421,37 @@ html[dir=rtl] .hero .primary svg{transform:scaleX(-1)}
   margin-inline:auto;
   border-radius:.5rem;
 }
+
+/* Non-destructive preview review. Media and SVG share the same intrinsic aspect ratio. */
+dialog.media-review{width:min(1200px,96vw);max-width:96vw;max-height:94dvh;padding:18px;overflow:auto}
+.review-header,.review-toolbar,.review-footer,.review-player{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.review-header{justify-content:space-between;margin-bottom:12px}
+.review-header h2{margin:0;overflow-wrap:anywhere}
+.review-toolbar{border:1px solid var(--line);padding:9px;border-radius:12px;margin-bottom:12px}
+.review-toolbar label,.review-player label{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.review-toolbar button[aria-pressed=true],.review-mark-list button[aria-pressed=true]{outline:2px solid #888cff}
+.review-toolbar input[type=color],.review-edit input[type=color]{width:36px;height:34px;padding:2px}
+.review-toolbar input[type=range],.review-edit input[type=range]{width:85px}
+.review-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,290px);gap:16px}
+.review-view,.review-sidebar{min-width:0}
+.review-media{position:relative;background:#080b10;border-radius:10px;overflow:hidden;margin:auto;width:100%;max-height:62dvh;max-width:100%;aspect-ratio:16/9}
+.review-media>img,.review-media>video{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block}
+.review-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.review-overlay.editable{pointer-events:auto;touch-action:none;cursor:crosshair;user-select:none}
+.review-selected{filter:drop-shadow(0 0 3px white)}
+.review-player{margin-top:12px}
+.review-player input[type=range]{width:100%;flex: 1 0 100%}
+.review-player input[type=number]{width:85px}
+.review-player output{font-variant-numeric:tabular-nums;font-size:13px}
+.review-sidebar{border:1px solid var(--line);padding:12px;border-radius:12px}
+.review-sidebar label{display:flex;flex-direction:column;margin:7px 0;gap:4px}
+.review-sidebar textarea{min-height:54px;width:100%}
+.review-mark-list{max-height:210px;overflow:auto;display:flex;flex-direction:column;gap:5px;padding:3px}
+.review-mark-list button{text-align:start;display:block;overflow-wrap:anywhere;white-space:normal}
+.review-mark-list small{display:block;margin:3px 0 0 14px}
+.review-swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:6px}
+.review-edit{border-top:1px solid var(--line);padding-top:8px}
+.review-footer{margin-top:12px;justify-content:flex-end}
+.review-footer output{margin-inline-end:auto}
+.review-launch{margin:5px 0;width:100%}
+@media(max-width:760px){dialog.media-review{width:100vw;max-width:100vw;max-height:100dvh;margin:0;border-radius:0;padding:10px}.review-layout{grid-template-columns:1fr}.review-toolbar button,.review-player button,.review-footer button{min-height:44px}.review-media{max-height:none}.review-sidebar{padding:9px}.review-footer{position:sticky;bottom:0;background:var(--panel);padding:8px 0;border-top:1px solid var(--line)}}

@@ -1,3 +1,4 @@
+import {ShotBoard} from './shotBoard'
 import React,{useState} from 'react'
 import {ArrowLeft,Check,Paperclip,Plus,ShieldCheck,X,ExternalLink} from 'lucide-react'
 import {active,Assets,Avatar,Badge,Blank,date,find,Item,Like,name,review,rows,Screen,Tabs,useStudio} from './core'
@@ -36,7 +37,7 @@ function Actions({r,collection}:{r:Item,collection:string}){
   const task=collection==='tasks'
   if(!task && r.status===review && (r.gate?d.role!=='Director':!admin))return null
   const project=find(d,'projects',r.project)
-  const stage=task&&find(d,'pipeline',r.stage)
+  const stage=task&&!rows(d,'episodeWork').some(w=>w.task===r.id)&&find(d,'pipeline',r.stage)
   if(!project||['Archived','Completed'].includes(project.status))return null
   if(stage&&(stage.finished||stage.status===review))return null
   const states=(task?d.taskFlow:d.stageFlow)[r.status]||[]
@@ -62,7 +63,7 @@ function Pipeline({project}:{project:string}){
   const stages=rows(d,'pipeline').filter(x=>x.project===project).sort((a,b)=>a.position-b.position)
   return <section className="panel"><div className="row"><h2>Production pipeline</h2>{admin&&<button onClick={()=>open('pipeline',{project,position:Math.max(0,...stages.map(st=>st.position))+1})}><Plus/>Add stage</button>}</div>
     {stages.map(s=>{
-      const tasks=rows(d,'tasks').filter(t=>t.stage===s.id)
+      const tasks=rows(d,'tasks').filter(t=>t.stage===s.id&&!rows(d,'episodeWork').some(w=>w.task===t.id))
       const waiting=find(d,'pipeline',s.dependency)
       const locked=waiting&&!waiting.finished
       return <details key={s.id} className="step" open={s.status===review||s.status==='In Progress'}>
@@ -115,7 +116,7 @@ export function Detail({screen}:{screen:Screen}){
     person?['job','department','supervisor','category','employment','experience','skills','bio','start','notes']:['description','supervisor']
   const refs:Record<string,string>={project:'projects',department:'departments',employee:'employees',manager:'employees',reviewer:'employees',supervisor:'employees',stage:'pipeline'}
   const links=project?['team','units']:task?['dependencies']:[]
-  const tabs=['Overview',...project?['Pipeline']:[],...!task?['Tasks']:[],...project||task?['Versions']:[],...person?['Training']:[], 'History']
+  const tabs=['Overview',...project?['Pipeline','Shots']:[],...!task?['Tasks']:[],...project||task?['Versions']:[],...person?['Training']:[], 'History']
   return <>
     <button className="back" onClick={()=>go(task?'projects':key,task?pid:undefined,task?'Tasks':undefined)}><ArrowLeft/>{task?name(d,'projects',pid):key}</button>
     <div className="row"><div className="inline">{person&&<Avatar row={r}/>}<h1 dir="auto">{r.name}</h1><Badge status={r.status||(r.archived?'Archived':'Active')}/>{project&&<Like project={r.id}/>}</div>
@@ -129,6 +130,7 @@ export function Detail({screen}:{screen:Screen}){
     </div></div>
     <div className="tools"><Tabs values={tabs} value={tab} onChange={set}/></div>
     {tab==='Pipeline'&&<Pipeline project={r.id}/>}
+    {tab==='Shots'&&project&&<ShotBoard fixedProject={r.id}/>}
     {tab==='Tasks'&&<section className="panel"><div className="row"><h2>Tasks · {tasks.length}</h2>{(admin||d.role==='Supervisor')&&<button onClick={()=>open('tasks',{[project?'project':person?'employee':'department']:id})}>New task</button>}</div>
       {tasks.map(t=><TaskLine t={t} key={t.id}/>)}{!tasks.length&&<Blank>No tasks yet</Blank>}</section>}
     {tab==='Training'&&<section className="panel"><div className="row"><h2>Training history</h2>{lead(r.department)&&<button onClick={()=>open('calendar',{employee:id,kind:'Training'})}>Add training</button>}</div>

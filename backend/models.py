@@ -137,6 +137,7 @@ class Asset(Record, table=True):
     url: str = ''
     media_type: str = ''
     storage: str = 'local'
+    duration_ms: int | None = None
 
 
 class Review(Record, table=True):
@@ -243,3 +244,28 @@ class ReviewPlaylist(Record, table=True):
     name: str = Field(max_length=120)
     revision: int = 1
     shots: list = Field(default_factory=list, sa_type=JSONB)
+
+
+class Episode(Record, table=True):
+    __table_args__ = (UniqueConstraint('project','code'),)
+    project: UUID = Field(foreign_key='project.id', ondelete='CASCADE', index=True)
+    code: str = Field(max_length=40)
+    name: str = Field(max_length=180)
+    character_mode: str = Field(default='design', max_length=10)
+    character_source: UUID | None = Field(None, foreign_key='asset.id', ondelete='SET NULL')
+
+
+class Shot(Record, table=True):
+    __table_args__ = (UniqueConstraint('episode','code'),)
+    episode: UUID = Field(foreign_key='episode.id', ondelete='CASCADE', index=True)
+    code: str = Field(max_length=40)
+    name: str = Field(max_length=180)
+    position: int
+
+
+class EpisodeWork(SQLModel, table=True):
+    """Every production cell points to a normal studio task, with its normal versions."""
+    task: UUID = Field(primary_key=True, foreign_key='task.id', ondelete='CASCADE')
+    episode: UUID = Field(foreign_key='episode.id', ondelete='CASCADE', index=True)
+    shot: UUID | None = Field(None, foreign_key='shot.id', ondelete='CASCADE', index=True)
+    step: str = Field(max_length=24)

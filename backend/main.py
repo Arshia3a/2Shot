@@ -12,6 +12,7 @@ from .queries import queries
 from .files import files, cloud_store
 from .media_review import media_reviews
 from .review_playlists import playlists
+from .episodes import episodes
 from .project_cleanup import cleanup
 from .mcp_auth import oauth
 from .mcp_tools import mcp
@@ -30,7 +31,7 @@ async def lifespan(app):
 
 
 app=FastAPI(title='2Shot Studio',version='1.0',lifespan=lifespan,docs_url='/api/v1/docs')
-for router in (auth,oauth,mcp,playlists,api,files,queries,media_reviews,cleanup):
+for router in (auth,oauth,mcp,playlists,episodes,api,files,queries,media_reviews,cleanup):
     app.include_router(router)
 
 

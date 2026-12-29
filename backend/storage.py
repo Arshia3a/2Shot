@@ -1,5 +1,6 @@
 """Storage for previews. Originals stay in the director's Drive."""
 import logging
+import math
 from pathlib import Path
 from time import time
 
@@ -69,6 +70,9 @@ class CloudStore:
         require(actual in allowed_formats, 'Unexpected preview format', 422)
         asset.media_type = formats[actual]
         asset.size = result['bytes']
+        seconds=result.get('duration')
+        if asset.media_type.startswith('video/') and isinstance(seconds,(float,int)) and math.isfinite(seconds) and 0<seconds<=86400:
+            asset.duration_ms=round(seconds*1000)
 
     @staticmethod
     def key(asset):

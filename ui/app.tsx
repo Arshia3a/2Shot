@@ -1,4 +1,5 @@
 import {MCPSettings} from './mcpSettings'
+import {ShotBoard} from './shotBoard'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {LayoutDashboard,FolderKanban,Workflow,ClipboardList,CalendarDays,Users,Building2,History,ChartNoAxesCombined,Settings,LogOut,PanelLeftClose,Bell,Moon,Sun,X,FileCheck2,Plus,Menu,ChevronDown,ChevronRight,Clapperboard,Search,RefreshCcw,ArrowUpRight,Languages} from 'lucide-react'
@@ -11,6 +12,7 @@ import {Editor} from './forms'
 const sections=[
   ['dashboard','Dashboard','داشبورد',LayoutDashboard],
   ['projects','Projects','پروژه‌ها',FolderKanban],
+  ['shots','Shots','پلان‌ها',Clapperboard],
   ['pipeline','Pipeline','مراحل تولید',Workflow],
   ['tasks','Tasks','وظایف',ClipboardList],
   ['reviews','Reviews','بازبینی',FileCheck2],
@@ -150,6 +152,7 @@ function App(){
     if(key==='dashboard')return <Dashboard/>
     if(key==='calendar')return <Calendar/>
     if(key==='reviews')return <Reviews/>
+    if(key==='shots')return <ShotBoard/>
     if(key==='reports')return <Reports/>
     if(key==='settings')return settings
     if(key==='pipeline')return <><h1>Pipeline</h1><section className="panel gap">
@@ -166,7 +169,7 @@ function App(){
     <aside className="side">
       <button className="home" onClick={()=>go('dashboard')}><Logo/></button>
       <nav>{sections.map(([k,en,faText,I],i)=><React.Fragment key={k}>
-        {i===1&&<small>{fa?'تولید':'Production'}</small>}{i===6&&<small>{fa?'استودیو':'Studio'}</small>}
+        {i===1&&<small>{fa?'تولید':'Production'}</small>}{i===7&&<small>{fa?'استودیو':'Studio'}</small>}
         <button title={fa?faText:en} className={key===k?'selected':''} onClick={()=>go(k)}>
           <I/><span>{fa?faText:en}</span>
           {k==='reviews'&&rows(d,'versions').some(v=>v.status==='Waiting for Review')&&<em>{rows(d,'versions').filter(v=>v.status==='Waiting for Review').length}</em>}</button></React.Fragment>)}</nav>

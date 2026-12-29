@@ -48,10 +48,32 @@ function Timeline({duration,ms,fps,marks,seek}:{duration:number;ms:number;fps:nu
 }
 
 
-function LazyThumbnail({asset}:{asset:Item}){
+function LazyThumbnail({asset,onDuration}:{asset:Item,onDuration?:(ms:number)=>void}){
  const ref=useRef<HTMLSpanElement>(null),[seen,setSeen]=useState(false)
  useEffect(()=>{const el=ref.current;if(!el)return;const obs=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){setSeen(true);obs.disconnect()}},{rootMargin:'80px'});obs.observe(el);return()=>obs.disconnect()},[asset.id])
- return <span ref={ref} className="rw-thumb-inner">{seen?(isVideo(asset)?<video muted playsInline preload="metadata" src={url(asset.id)}/>:<img loading="lazy" src={url(asset.id)} alt=""/>):'Preview'}</span>
+ return <span ref={ref} className="rw-thumb-inner">{seen?(isVideo(asset)?<video muted playsInline preload="metadata" src={url(asset.id)+'#t=0.08'} onLoadedMetadata={e=>{if(Number.isFinite(e.currentTarget.duration))onDuration?.(e.currentTarget.duration*1000)}}/>:<img loading="lazy" src={url(asset.id)} alt=""/>):'Preview'}</span>
+}
+
+function statusColor(status:string){return ['Approved','Completed'].includes(status)?'#288f69':status==='Waiting for Review'?'#9a71db':['Revision Required','Rejected','Blocked','Cancelled'].includes(status)?'#d65468':status==='In Progress'?'#267db9':status==='Assigned'?'#c78a37':'#596174'}
+type Segment={shot:Shot,asset?:Item,duration:number,known:boolean,status:string,start:number}
+function PlaylistTimeline({segments,index,ms,choose,onDuration}:{segments:Segment[],index:number,ms:number,choose:(i:number)=>void,onDuration:(id:string,ms:number)=>void}){
+ const [hover,setHover]=useState<number|null>(null)
+ const total=segments.reduce((n,s)=>n+s.duration,0),unknown=segments.some(s=>!s.known),current=segments[index]
+ const global=current?current.start+Math.min(ms,current.duration):0
+ const position=total?Math.min(100,global/total*100):0
+ const h=hover===null?undefined:segments[hover]
+ return <section className="rw-global" aria-label="Full playlist timeline">
+   <div className="rw-global-caption"><strong>Entire playlist</strong><output aria-label="Full movie timecode">{stamp(global)} / {unknown?'≈ ':''}{stamp(total)} · {Math.round(position)}%</output>{unknown&&<small>Unloaded clip durations are estimated until metadata loads.</small>}</div>
+   <div className="rw-global-track" onMouseLeave={()=>setHover(null)}>
+    {segments.map((s,i)=><button type="button" key={s.shot.id} aria-label={'Jump to '+s.shot.label+' · '+s.status+' · '+(s.known?'':'estimated ')+stamp(s.duration)} title={s.shot.label+' · '+s.status} aria-current={i===index?'true':undefined}
+      style={{flexGrow:s.duration,background:statusColor(s.status)}} className={'rw-global-segment '+(i===index?'active':'')+(s.known?'':' estimated')} onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)} onClick={()=>choose(i)}><span>{i+1}</span></button>)}
+    {total>0&&<i className="rw-global-playhead" style={{left:position+'%'}} aria-hidden="true"/>}
+    {h&&hover!==null&&<div className="rw-global-hover" style={{left:Math.min(88,Math.max(12,(h.start+h.duration/2)/Math.max(1,total)*100))+'%'}} role="tooltip">
+      {h.asset&&<LazyThumbnail key={h.asset.id} asset={h.asset} onDuration={n=>onDuration(h.asset!.id,n)}/>}
+      <strong>{h.shot.label}</strong><small>{h.status} · {h.known?'':'≈ '}{stamp(h.duration)}</small><small>{stamp(h.start)} → {stamp(h.start+h.duration)}</small></div>}
+   </div>
+   <div className="rw-global-legend">{['Completed','In Progress','Waiting for Review','Revision Required','Assigned','Backlog'].map(s=><small key={s}><i style={{background:statusColor(s)}}/>{s}</small>)}</div>
+ </section>
 }
 
 export function ReviewWorkspace(){
@@ -66,6 +88,8 @@ export function ReviewWorkspace(){
  const workspaceRef=useRef<HTMLElement>(null)
  const [annotationTool,setAnnotationTool]=useState<'pen'|'arrow'|'rect'|'ellipse'|'text'|'select'>('pen')
  const [ms,setMs]=useState(0),[duration,setDuration]=useState(0),[fpsText,setFpsText]=useState('')
+ const [durations,setDurations]=useState<Record<string,number>>({})
+ function rememberDuration(id:string,n:number){if(Number.isFinite(n)&&n>0)setDurations(old=>old[id]===Math.round(n)?old:{...old,[id]:Math.round(n)})}
  const [overlays,setOverlays]=useState<Record<string,Overlay>>({}),[annotation,setAnnotation]=useState<Item|null>(null),[annotationMs,setAnnotationMs]=useState(0)
  const [sizeA,setSizeA]=useState({w:16,h:9}),[sizeB,setSizeB]=useState({w:16,h:9})
  const [mediaError,setMediaError]=useState(''),[reloadMedia,setReloadMedia]=useState(0),[loopNonce,setLoopNonce]=useState(0)
@@ -74,6 +98,10 @@ export function ReviewWorkspace(){
  const projectRow=find(d,'projects',project)
  const editable=!!projectRow&&active(projectRow)
  const media=rows(d,'assets').filter(a=>a.project===project&&isMedia(a))
+ const projectEpisodes=rows(d,'episodes').filter(e=>e.project===project)
+ const actualShots=rows(d,'shots').filter(sh=>projectEpisodes.some(e=>e.id===sh.episode))
+ const refsForShot=(id:string)=>{const tasks=rows(d,'episodeWork').filter(w=>w.shot===id).map(w=>w.task);return media.filter(a=>tasks.includes(a.task)).sort((a,b)=>String(b.created).localeCompare(String(a.created))).map(a=>a.id).slice(0,25)}
+ function fillActualShot(id:string){const sh=actualShots.find(s=>s.id===id);if(!sh)return;const ep=projectEpisodes.find(e=>e.id===sh.episode);setGroupName((ep?.code+' · '+sh.code+' · '+sh.name).slice(0,120));setGroupIds(refsForShot(id))}
  const idx=clamp(shotIndex,Math.max(0,(draft?.shots.length||1)-1))
  const shot=draft?.shots[idx]
  const primary=media.find(a=>a.id===shot?.primary)
@@ -81,6 +109,14 @@ export function ReviewWorkspace(){
  const firstOverlay=primary?overlays[primary.id]:undefined
  const secondOverlay=secondary?overlays[secondary.id]:undefined
  const fps=shot?.fps??firstOverlay?.fps??null
+ let offset=0
+ const segments:Segment[]=(draft?.shots||[]).map((s,i)=>{
+   const a=media.find(x=>x.id===s.primary)
+   const actual=isVideo(a)?(durations[a!.id]||a?.duration_ms||(i===idx&&duration>0?duration:null)):(s.still_seconds||2)*1000
+   const length=actual||Math.max(500,(s.still_seconds||2)*1000)
+   const status=a?(taskOf(a)?.status||versionOf(a)?.status||'Attachment'):'Missing preview'
+   const start=offset;offset+=length;return {shot:s,asset:a,duration:length,known:!!actual,status,start}
+ })
  const dirty=!!draft&&JSON.stringify(clean(draft))!==base
  const canLeave=()=>!dirty||window.confirm('Discard unsaved playlist changes?')
  function taskOf(a:Item){return a.task?find(d,'tasks',a.task):undefined}
@@ -173,7 +209,7 @@ export function ReviewWorkspace(){
    const left=side==='primary',ref=left?aRef:bRef,size=left?sizeA:sizeB,setSize=left?setSizeA:setSizeB
    return <div className="rw-view"><div className="rw-viewhead"><span className="rw-side">{left?'A':'B'}</span><strong>{a?stageName(a)+' · '+(versionOf(a)?'v'+versionOf(a)?.number:'Attachment'):'Choose comparison'}</strong>{a&&<button type="button" onClick={()=>annotate(a,!left)}>Annotate</button>}{a&&a.task&&<button type="button" onClick={()=>{if(canLeave())go('tasks',a.task,'Versions')}}>Versions</button>}</div>
      <div className="rw-picture">
-     {a?(isVideo(a)?<video key={a.id+'-'+reloadMedia+'-'+idx} ref={ref} src={url(a.id)} muted={!left||mute} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});v.playbackRate=rate;if(left)setDuration(v.duration*1000);else v.currentTime=clamp(ms/1000,Math.max(0,v.duration-.001));if(playing)v.play().catch(()=>setPlaying(false))}} onTimeUpdate={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onSeeked={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onEnded={()=>{if(left&&playing)advance()}} onError={()=>{setPlaying(false);setMediaError('Could not load '+a.name+'. Reload the preview to refresh its link.')}}/>:<img key={a.id+'-'+reloadMedia+'-'+idx} src={url(a.id)} alt={a.name} onLoad={e=>setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight})} onError={()=>setMediaError('Could not load '+a.name)}/>):<div className="rw-empty">Add another stage or version to this shot group.</div>}
+     {a?(isVideo(a)?<video key={a.id+'-'+reloadMedia+'-'+idx} ref={ref} src={url(a.id)} muted={!left||mute} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});v.playbackRate=rate;rememberDuration(a.id,v.duration*1000);if(left)setDuration(v.duration*1000);else v.currentTime=clamp(ms/1000,Math.max(0,v.duration-.001));if(playing)v.play().catch(()=>setPlaying(false))}} onTimeUpdate={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onSeeked={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onEnded={()=>{if(left&&playing)advance()}} onError={()=>{setPlaying(false);setMediaError('Could not load '+a.name+'. Reload the preview to refresh its link.')}}/>:<img key={a.id+'-'+reloadMedia+'-'+idx} src={url(a.id)} alt={a.name} onLoad={e=>setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight})} onError={()=>setMediaError('Could not load '+a.name)}/>):<div className="rw-empty">Add another stage or version to this shot group.</div>}
      {a&&showMarks&&<Artwork size={size} marks={(left?firstOverlay:secondOverlay)?.marks||[]} video={!!isVideo(a)} ms={left?ms:(bRef.current?.currentTime??ms/1000)*1000}/>}
      </div>{selector(side,a)}</div>
  }
@@ -185,6 +221,7 @@ export function ReviewWorkspace(){
   {draft&&<><div className="rw-caption"><label>Playlist title <input aria-label="Playlist title" value={draft.name} maxLength={120} disabled={!editable} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><strong>{shot?.label||'No shots'} · {draft.shots.length?idx+1:0}/{draft.shots.length}</strong><output role="status">{dirty?'Unsaved playlist changes':notice||'Saved playlist'}</output></div>
    <div className={'rw-viewports '+(compare?'compare':'')}>{viewport(primary,'primary')}{compare&&viewport(secondary,'compare')}</div>
    <Timeline duration={duration} ms={ms} fps={isVideo(primary)?fps:null} marks={firstOverlay?.marks||[]} seek={seek}/>
+   <PlaylistTimeline segments={segments} index={idx} ms={ms} choose={i=>choose(i,false)} onDuration={rememberDuration}/>
    <div className="rw-transport">
     <button type="button" aria-label="Previous shot" disabled={idx===0||!shot} onClick={()=>choose(idx-1,playing)}>⏮</button>
     <button type="button" aria-label="Previous frame" disabled={!fps||!isVideo(primary)} onClick={()=>seek(frameTime(Math.max(0,Math.round(ms/1000*fps!)-1),fps!))}>‹ Frame</button>
@@ -199,11 +236,11 @@ export function ReviewWorkspace(){
    <div className="rw-annotate-tools" aria-label="Frame annotation toolbar">{(['pen','arrow','rect','ellipse','text'] as const).map(t=><button type="button" key={t} disabled={!primary||!editable} onClick={()=>primary&&annotate(primary,false,t)}>{({pen:'✎ Pen',arrow:'↗ Arrow',rect:'□ Rectangle',ellipse:'○ Circle',text:'T Text'})[t]}</button>)}</div></div>
    {firstOverlay?.marks.length? <div className="rw-marks"><strong>Annotations</strong>{firstOverlay.marks.map(m=><button key={m.id} type="button" onClick={()=>{if(m.time_ms!==null)seek(m.frame!==null&&m.frame_rate?frameTime(m.frame,m.frame_rate):m.time_ms);else if(primary)annotate(primary)}}><span style={{background:m.color}}/>{m.time_ms===null?'Image':stamp(m.time_ms)} {m.comment||m.text||m.kind}</button>)}</div>:null}
    <div className="rw-cut"><div className="rw-cuthead"><strong>Playlist · {draft.shots.length} shots</strong><button type="button" onClick={()=>group('add')} disabled={!editable||!media.length||draft.shots.length>=100}>＋ Add shot</button><button type="button" onClick={()=>group('edit')} disabled={!shot||!editable}>Group previews</button><button type="button" onClick={()=>order(-1)} disabled={!editable||idx===0}>Move left</button><button type="button" onClick={()=>order(1)} disabled={!editable||idx>=draft.shots.length-1}>Move right</button><button type="button" onClick={removeShot} disabled={!editable||!shot}>Remove shot</button></div>
-   <div className="rw-cards">{draft.shots.map((s,i)=>{const preview=media.find(a=>a.id===s.primary);const cardAssets=s.assets.map(id=>media.find(a=>a.id===id)).filter((a):a is Item=>!!a);const stage=preview?stageOf(preview):'';const stages=Array.from(new Set(cardAssets.map(stageOf)));return <article key={s.id} data-current={idx===i} className="rw-card"><button type="button" aria-pressed={idx===i} className="rw-card-open" onClick={()=>choose(i)}><span className="rw-thumb">{preview?<LazyThumbnail asset={preview}/>:'No preview'}</span><strong>{String(i+1).padStart(2,'0')} / {s.label}</strong></button><select aria-label={s.label+' stage'} disabled={!editable} value={stage} onChange={e=>{const found=cardAssets.filter(a=>stageOf(a)===e.target.value).sort((a,b)=>(versionOf(b)?.number||0)-(versionOf(a)?.number||0))[0];if(found)chooseCard(i,found.id)}}>{stages.map(st=><option key={st} value={st}>{find(d,'pipeline',st)?.name||'Attachment'}</option>)}</select><select aria-label={s.label+' version'} disabled={!editable} value={s.primary} onChange={e=>chooseCard(i,e.target.value)}>{cardAssets.filter(a=>stageOf(a)===stage).sort((a,b)=>(versionOf(b)?.number||0)-(versionOf(a)?.number||0)).map(a=><option key={a.id} value={a.id}>{versionOf(a)?'v'+versionOf(a)?.number:'Attachment'} · {a.name}</option>)}</select><small>{s.assets.length} linked previews</small></article>})}{!draft.shots.length&&<p>Add each shot, then explicitly group its Layout, Animation, Render and other task-version previews.</p>}</div></div>
+   <div className="rw-cards">{draft.shots.map((s,i)=>{const preview=media.find(a=>a.id===s.primary);const cardAssets=s.assets.map(id=>media.find(a=>a.id===id)).filter((a):a is Item=>!!a);const stage=preview?stageOf(preview):'';const stages=Array.from(new Set(cardAssets.map(stageOf)));return <article key={s.id} data-current={idx===i} className="rw-card"><button type="button" aria-pressed={idx===i} className="rw-card-open" onClick={()=>choose(i)}><span className="rw-thumb">{preview?<LazyThumbnail asset={preview} onDuration={n=>rememberDuration(preview.id,n)}/>:'No preview'}</span><strong>{String(i+1).padStart(2,'0')} / {s.label}</strong></button><select aria-label={s.label+' stage'} disabled={!editable} value={stage} onChange={e=>{const found=cardAssets.filter(a=>stageOf(a)===e.target.value).sort((a,b)=>(versionOf(b)?.number||0)-(versionOf(a)?.number||0))[0];if(found)chooseCard(i,found.id)}}>{stages.map(st=><option key={st} value={st}>{find(d,'pipeline',st)?.name||'Attachment'}</option>)}</select><select aria-label={s.label+' version'} disabled={!editable} value={s.primary} onChange={e=>chooseCard(i,e.target.value)}>{cardAssets.filter(a=>stageOf(a)===stage).sort((a,b)=>(versionOf(b)?.number||0)-(versionOf(a)?.number||0)).map(a=><option key={a.id} value={a.id}>{versionOf(a)?'v'+versionOf(a)?.number:'Attachment'} · {a.name}</option>)}</select><small>{s.assets.length} linked previews</small></article>})}{!draft.shots.length&&<p>Add each shot, then explicitly group its Layout, Animation, Render and other task-version previews.</p>}</div></div>
    {shot&&!isVideo(primary)&&editable&&<label className="rw-hold">Still image hold (seconds) <input type="number" min=".5" max="60" step=".5" value={shot.still_seconds} onChange={e=>{if(e.target.valueAsNumber>=.5&&e.target.valueAsNumber<=60)editShot({still_seconds:e.target.valueAsNumber})}}/></label>}
   </>}
   {!draft&&!showNew&&<div className="rw-empty"><h3>No review playlist selected</h3><p>Create a playlist in a project after uploading previews to its tasks or version attachments.</p></div>}
-  {groupEditor&&<div className="rw-group"><div className="row"><h3>{groupEditor==='add'?'Add shot':'Edit shot preview grouping'}</h3><button type="button" onClick={()=>setGroupEditor(null)}>Close</button></div><p>Group previews belonging to one shot manually; task names are not assumed to identify the same shot.</p><label>Shot label<input aria-label="Shot label" maxLength={120} value={groupName} onChange={e=>setGroupName(e.target.value)}/></label><input type="search" placeholder="Filter by task, stage, version or filename" aria-label="Filter previews" value={groupSearch} onChange={e=>setGroupSearch(e.target.value)}/>
+  {groupEditor&&<div className="rw-group"><div className="row"><h3>{groupEditor==='add'?'Add shot':'Edit shot preview grouping'}</h3><button type="button" onClick={()=>setGroupEditor(null)}>Close</button></div><p>Choose a production shot to group its real stage/version previews, or select preview files manually.</p>{actualShots.length>0&&<label>Shot from episode<select aria-label="Shot from episode" defaultValue="" onChange={e=>fillActualShot(e.target.value)}><option value="">Select an existing shot</option>{actualShots.map(sh=><option key={sh.id} value={sh.id} disabled={!refsForShot(sh.id).length}>{projectEpisodes.find(e=>e.id===sh.episode)?.code} · {sh.code} · {sh.name} ({refsForShot(sh.id).length} previews)</option>)}</select></label>}<label>Shot label<input aria-label="Shot label" maxLength={120} value={groupName} onChange={e=>setGroupName(e.target.value)}/></label><input type="search" placeholder="Filter by task, stage, version or filename" aria-label="Filter previews" value={groupSearch} onChange={e=>setGroupSearch(e.target.value)}/>
    <div className="rw-group-list">{media.filter(a=>caption(a).toLowerCase().includes(groupSearch.toLowerCase())).map(a=><label key={a.id}><input type="checkbox" checked={groupIds.includes(a.id)} disabled={groupIds.length>=25&&!groupIds.includes(a.id)} onChange={e=>setGroupIds(ids=>e.target.checked?[...ids,a.id]:ids.filter(id=>id!==a.id))}/><span>{caption(a)}</span></label>)}</div><button className="primary" type="button" disabled={!groupName.trim()||!groupIds.length} onClick={finishGroup}>Apply {groupIds.length} previews as one shot</button>{groupEditor==='add'&&<button type="button" disabled={!groupIds.length||draft!.shots.length>=100} onClick={batchShots}>Add selected previews as separate shots</button>}</div>}
   {annotation&&<ReviewCanvas key={annotation.id} asset={annotation} title={caption(annotation)} close={()=>setAnnotation(null)} canEdit={annCan} request={api} initialMs={annotationMs} initialTool={annotationTool} initialFps={annotation.id===primary?.id?(fps??undefined):(secondOverlay?.fps??undefined)} reviewDecision={annDecision?()=>open('review',{id:annVersion.id,note:'',source:annVersion.note}):undefined}/>}
  </section>

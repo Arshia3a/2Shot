@@ -15,7 +15,7 @@ from .resources import models, DB, User
 
 from .models import (Calendar,Employee,Department,Project,Activity,Comment,Notification,Favorite,
 
-                     Stage,Task,Asset,Dependency,Deliverable,Review,Account,now)
+                     Stage,Task,Asset,Dependency,Deliverable,Review,Account,Episode,Shot,EpisodeWork,now)
 
 from .workflow import visible,accessible,leads,get,related,emit,TASK_FLOW,STAGE_FLOW,CLOSED
 
@@ -106,6 +106,10 @@ def snapshot(s,u):
     rows['tasks']=[t for t in rows['tasks'] if accessible(s,u,t)]
 
     tasks={t.id for t in rows['tasks']}
+    rows['episodes']=list(s.exec(select(Episode).where(Episode.project.in_(allowed))).all())
+    ep_ids={e.id for e in rows['episodes']}
+    rows['shots']=list(s.exec(select(Shot).where(Shot.episode.in_(ep_ids))).all())
+    rows['episodeWork']=list(s.exec(select(EpisodeWork).where(EpisodeWork.task.in_(tasks))).all())
 
     rows['dependencies']=[d for d in s.exec(select(Dependency)) if d.task in tasks and d.requires in tasks]
 

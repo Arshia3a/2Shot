@@ -5,7 +5,7 @@ from .access import require, management
 from .db import departments, pipeline
 from .settings import single_user
 from .models import (Activity, Notification, Calendar, Employee, Task, Stage, Unit, Department,
-                     Project, Member, Dependency, Deliverable, Review, now)
+                     Project, Member, Dependency, Deliverable, Review, EpisodeWork, Episode, now)
 
 TASK_FLOW = {
     'Backlog':['Assigned','Cancelled'],
@@ -147,16 +147,22 @@ def configure(s,row,kind,actor):
         check_links(row.youtube,{'youtube.com','www.youtube.com','youtu.be','m.youtube.com'})
         if row.schedule:
             require(row.schedule.tzinfo,'Include the local time zone',422)
+        episodes=related(s,Episode,project=row.id)
+        all_tasks=related(s,Task,project=row.id)
+        legacy=[t for t in all_tasks if not s.get(EpisodeWork,t.id)]
+        episode_final=bool(episodes) and all(any(w.step=='mix' and get(s,Task,w.task).status=='Completed'
+            for w in related(s,EpisodeWork,episode=e.id)) for e in episodes)
         if row.instagram or row.youtube or row.schedule:
             stages=related(s,Stage,project=row.id)
             gates=[st for st in stages if st.gate]
-            require(gates and all(st.status=='Approved' for st in gates),'Publishing requires the director approval gates',409)
+            legacy_ready=not legacy and bool(episodes) or bool(gates) and all(st.status=='Approved' for st in gates)
+            require(legacy_ready and (not episodes or episode_final),'Publishing requires Director-approved gates and complete episode mixes',409)
         if row.instagram or row.youtube:
             require(row.instagram and row.youtube,'Record both public links together',422)
         if row.status=='Completed':
             stages=related(s,Stage,project=row.id)
-            require(stages and all(x.status in FINAL for x in stages)
-                    and all(t.status in CLOSED for t in related(s,Task,project=row.id)),
+            require((bool(episodes) and not legacy or stages and all(x.status in FINAL for x in stages))
+                    and (not episodes or episode_final) and all(t.status in CLOSED for t in all_tasks),
                     'Finish pipeline and tasks first',409)
     elif kind=='dependencies':
         task=get(s,Task,row.task)
@@ -185,7 +191,7 @@ def configure(s,row,kind,actor):
                         'Employee is away for this interval',409)
         if kind=='tasks':
             st=get(s,Stage,row.stage)
-            require(st.project==row.project and st.status not in FINAL,'Stage is closed or unrelated',409)
+            require(st.project==row.project and (s.get(EpisodeWork,row.id) or st.status not in FINAL),'Stage is closed or unrelated',409)
             get(s,Employee,row.reviewer)
         else:
             validate_sequence(s,row)
@@ -208,9 +214,10 @@ def seed_stages(s,p):
 
 
 def ready_task(s,t):
-    stage=get(s,Stage,t.stage)
-    stage_ready(s,stage)
-    require(stage.status=='In Progress','Start this production stage first',409)
+    if not s.get(EpisodeWork,t.id):
+        stage=get(s,Stage,t.stage)
+        stage_ready(s,stage)
+        require(stage.status=='In Progress','Start this production stage first',409)
     require(all(get(s,Task,d.requires).status=='Completed' for d in related(s,Dependency,task=t.id)),
             'Complete prerequisite tasks first',409)
 
@@ -219,7 +226,7 @@ def transition(s,u,row,status,note=''):
     if isinstance(row,Task):
         require(status in TASK_FLOW[row.status] and status not in ('Waiting for Review','Approved','Rejected','Revision Required'),
                 'Invalid transition. Reviews require a submission.',409)
-        if row.status=='Cancelled':
+        if row.status=='Cancelled' and not s.get(EpisodeWork,row.id):
             st=s.get(Stage,row.stage,with_for_update=True)
             require(st and st.status not in FINAL and st.status!='Waiting for Review',
                     'Cannot restore tasks after stage submission',409)
@@ -245,9 +252,9 @@ def transition(s,u,row,status,note=''):
             require(u.role=='Director' if row.gate else management(u))
             require(status!='Revision Required' or note.strip(),'Provide revision instructions',422)
         if status in ('Waiting for Review','Approved','Completed'):
-            require(all(t.status in CLOSED for t in related(s,Task,stage=row.id)),'Open tasks remain',409)
+            require(all(t.status in CLOSED for t in related(s,Task,stage=row.id) if not s.get(EpisodeWork,t.id)),'Open tasks remain',409)
             if row.gate:
-                require(status!='Completed' and any(t.status=='Completed' for t in related(s,Task,stage=row.id)),
+                require(status!='Completed' and any(t.status=='Completed' for t in related(s,Task,stage=row.id) if not s.get(EpisodeWork,t.id)),
                         'Gate requires a completed task and director approval',409)
         event='StageReviewRequested' if status=='Waiting for Review' else 'StageStatusChanged'
     prev=row.status

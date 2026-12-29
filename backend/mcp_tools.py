@@ -13,6 +13,7 @@ from .workflow import visible, accessible, get, transition, leads
 from .media_review import read as read_overlay
 from .mcp_auth import authorized, challenge
 from .review_playlists import listing as list_review_playlists, owned as owned_playlist, representation as playlist_representation
+from .episodes import list_episodes, detail as episode_detail, create_episode, NewEpisode
 from .access import require
 
 mcp=APIRouter(tags=['Private MCP'])
@@ -33,6 +34,10 @@ class ListTasks(Input):
     project:UUID|None=None
     status:Literal['Backlog','Assigned','In Progress','Blocked','Waiting for Review','Approved','Revision Required','Rejected','Completed','Cancelled']|None=None
     limit:int=Field(50,ge=1,le=100)
+class EpisodeQuery(Input):
+    project:UUID
+class EpisodeRef(Input):
+    episode:UUID
 class PlaylistQuery(Input):
     project:UUID|None=None
 class PlaylistRef(Input):
@@ -114,6 +119,15 @@ def tool_annotations(s,u,d):
     return {k:v for k,v in r.items() if k!='marks'}|{'annotations':[
         {k:m[k] for k in ('id','kind','text','comment','time_ms','frame','frame_rate','color') if k in m} for m in r['marks']]}
 
+def tool_episodes(s,u,d):
+    return [record(e) for e in list_episodes(s,u,d.project)]
+def tool_episode(s,u,d):
+    data=episode_detail(d.episode,s,u)
+    return {'episode':record(data['episode']),'shots':[record(sh) for sh in data['shots']],
+            'work':[record(w)|{'task_status':get(s,Task,w.task).status,'task_name':get(s,Task,w.task).name} for w in data['work']]}
+def tool_create_episode(s,u,d):
+    return record(create_episode(d,s,u))
+
 def tool_playlists(s,u,d):
     return list_review_playlists(s,u,d.project)[:50]
 
@@ -152,6 +166,9 @@ TOOLS={
  'list_tasks':(ListTasks,tool_tasks,True,'List tasks, optionally filtered by project and state, including due date and progress.'),
  'get_task':(TaskRef,tool_task,True,'Read one task, immutable version history, review decisions, comments and preview asset IDs.'),
  'get_review_annotations':(PreviewRef,tool_annotations,True,'Read annotation notes, labels, exact timecodes, frame numbers and immutable deliverable version for a preview asset.'),
+ 'list_episodes':(EpisodeQuery,tool_episodes,True,'List real episodes under a project.'),
+ 'get_episode':(EpisodeRef,tool_episode,True,'Read one episode, its shots and production cells linked to real task IDs and statuses.'),
+ 'create_episode':(NewEpisode,tool_create_episode,False,'Create a real episode with default two or requested number of shots, pre-production, shot production tasks, and final mix. Reuse requires a previously approved character preview ID.'),
  'list_review_playlists':(PlaylistQuery,tool_playlists,True,'List private saved review playlists and their ordered shot group references for a project.'),
  'get_review_playlist':(PlaylistRef,tool_playlist,True,'Get one saved review playlist with ordered shots, selected primary and comparison previews, and source FPS.'),
  'create_project':(NewProject,tool_create_project,False,'Create a planned project with the existing 13-stage workflow. Only create when the director explicitly asks; never publish or auto-approve.'),

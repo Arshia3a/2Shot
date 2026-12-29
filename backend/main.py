@@ -1,8 +1,9 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from hashlib import sha256
 from fastapi import FastAPI,Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError,DataError
@@ -20,6 +21,15 @@ from .db import engine, migrate
 from .settings import hosted, public_host, upload_limit
 
 base=Path(__file__).resolve().parents[1]
+
+def frontend_revision():
+    digest=sha256()
+    for filename in ('studio.js','studio.css'):
+        path=base/'dist'/filename
+        if path.exists():digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+frontend_version=frontend_revision()
 
 
 @asynccontextmanager
@@ -76,6 +86,10 @@ async def protect(request:Request,call_next):
         response.headers['Strict-Transport-Security']='max-age=31536000'
     if request.url.path.startswith('/api'):
         response.headers['Cache-Control']='no-store'
+    elif request.url.path in ('/static/studio.js','/static/studio.css'):
+        # A browser must see the new build immediately, even after an older
+        # unversioned static resource was granted heuristic freshness.
+        response.headers['Cache-Control']='public, max-age=31536000, immutable' if request.query_params.get('v')==frontend_version else 'no-cache'
     return response
 
 
@@ -101,7 +115,10 @@ def health():
 
 @app.get('/',include_in_schema=False)
 def home():
-    return FileResponse(base/'ui/index.html')
+    markup=(base/'ui/index.html').read_text(encoding='utf-8')
+    for filename in ('studio.js','studio.css'):
+        markup=markup.replace('/static/'+filename,'/static/'+filename+'?v='+frontend_version)
+    return HTMLResponse(markup,headers={'Cache-Control':'no-store'})
 
 
 @app.get('/font.ttf',include_in_schema=False)

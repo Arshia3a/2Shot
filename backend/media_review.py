@@ -24,6 +24,8 @@ class Mark(BaseModel):
     points: list[Point] = Field(min_length=1, max_length=1000)
     color: str = Field(pattern=r'^#[0-9a-fA-F]{6}$')
     width: float = Field(ge=0.0005, le=0.08, allow_inf_nan=False)
+    rotation: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    font_size: float | None = Field(default=None, ge=0.005, le=0.3, allow_inf_nan=False)
     text: str = Field(default='', max_length=300)
     comment: str = Field(default='', max_length=2000)
     time_ms: int | None = Field(default=None, ge=0, le=86400000)
@@ -33,8 +35,12 @@ class Mark(BaseModel):
     @model_validator(mode='after')
     def valid_shape(self):
         if self.kind == 'text':
-            if len(self.points) != 1 or not self.text.strip():
-                raise ValueError('Text requires one anchor and non-empty text')
+            if len(self.points) not in (1, 2) or not self.text.strip():
+                raise ValueError('Text requires one anchor or two box corners and non-empty text')
+            if len(self.points) == 2 and (self.points[0].x == self.points[1].x or self.points[0].y == self.points[1].y):
+                raise ValueError('Text box must have positive width and height')
+        elif self.font_size is not None:
+            raise ValueError('Font size is only valid on text marks')
         elif self.kind == 'pen':
             if len(self.points) < 2:
                 raise ValueError('Pen requires at least two points')

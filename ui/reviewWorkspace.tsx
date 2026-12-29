@@ -1,10 +1,11 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react'
 import {active,api,find,Item,review,rows,useStudio} from './core'
 import {ReviewCanvas} from './mediaReview'
+import {renderMark} from './annotationGeometry'
+import type {Mark} from './annotationGeometry'
 
 type Shot={id:string;label:string;assets:string[];primary:string;compare:string|null;fps:number|null;still_seconds:number}
 type Playlist={id:string;project:string;name:string;revision:number;shots:Shot[]}
-type Mark={id:string;kind:string;points:{x:number;y:number}[];color:string;width:number;text:string;comment:string;time_ms:number|null;frame:number|null;frame_rate:number|null}
 type Overlay={fps:number|null;marks:Mark[];revision:number}
 const url=(id:string)=>'/api/v1/deliverables/'+id+'/download?inline=true'
 const isMedia=(a:Item)=>a.storage!=='link'&&/^(image|video)\//.test(a.media_type||'')
@@ -16,16 +17,7 @@ const clamp=(n:number,max:number)=>Math.max(0,Math.min(n,max))
 
 function Artwork({marks,size,ms,video}:{marks:Mark[];size:{w:number,h:number};ms:number;video:boolean}){
  return <svg className="rw-overlay" aria-hidden viewBox={'0 0 '+size.w+' '+size.h}>
- {marks.filter(m=>!video||(m.time_ms!==null&&Math.abs(m.time_ms-ms)<(m.frame_rate?500/m.frame_rate:22))).map(m=>{
-   const pts=m.points.map(p=>({x:p.x*size.w,y:p.y*size.h})),a=pts[0],b=pts[pts.length-1]
-   if(!a||!b)return null
-   const width=m.width*Math.min(size.w,size.h),common={stroke:m.color,strokeWidth:width,fill:'none',strokeLinecap:'round' as const,strokeLinejoin:'round' as const}
-   if(m.kind==='text')return <text key={m.id} x={a.x} y={a.y} fontSize={Math.max(width*5,Math.min(size.w,size.h)*.027)} fill={m.color}>{m.text}</text>
-   if(m.kind==='rect')return <rect key={m.id} {...common} x={Math.min(a.x,b.x)} y={Math.min(a.y,b.y)} width={Math.abs(a.x-b.x)} height={Math.abs(a.y-b.y)}/>
-   if(m.kind==='ellipse')return <ellipse key={m.id} {...common} cx={(a.x+b.x)/2} cy={(a.y+b.y)/2} rx={Math.abs(a.x-b.x)/2} ry={Math.abs(a.y-b.y)/2}/>
-   if(m.kind==='arrow'){const ang=Math.atan2(b.y-a.y,b.x-a.x),l=Math.max(width*4,Math.min(size.w,size.h)*.02);return <g key={m.id}><line {...common} x1={a.x} y1={a.y} x2={b.x} y2={b.y}/><polyline {...common} points={[ [b.x-l*Math.cos(ang-.55),b.y-l*Math.sin(ang-.55)],[b.x,b.y],[b.x-l*Math.cos(ang+.55),b.y-l*Math.sin(ang+.55)] ].map(q=>q.join(',')).join(' ')}/></g>}
-   return <polyline key={m.id} {...common} points={pts.map(p=>p.x+','+p.y).join(' ')}/>
- })}
+ {marks.filter(m=>!video||(m.time_ms!==null&&Math.abs(m.time_ms-ms)<(m.frame_rate?500/m.frame_rate:22))).map(m=><g key={m.id}>{renderMark(m,size)}</g>)}
  </svg>
 }
 

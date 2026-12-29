@@ -75,3 +75,15 @@ Open **Shots** or the **Shots** tab on a project. Create an episode by code/titl
 In **Reviews → Playlists → Add shots**, select a real episode shot to group its uploaded stage/version previews without copying files. The second, global timeline displays proportional shot lengths, task status colors, playback progress/timecode across the full playlist, hover previews and direct shot jumping. Actual video duration is stored from Cloudinary metadata on new uploads; old previews acquire duration when opened or their thumbnail is loaded. Unknown lengths are labeled estimates. The individual frame timeline and annotations remain separate.
 
 MCP also exposes `list_episodes`, `get_episode`, and `create_episode` (write permission required), without exposing project deletion or final approval.
+
+### Token-efficient MCP workflow (Director account)
+
+Default tool results are compact. Do not repeatedly fetch whole project histories:
+- Find the project once with `list_projects` (optionally `query`). Use `get_agent_work` with the project ID or exact project name, episode and shot codes, and the production step. Example: `{"project_name":"My Loop","episode_code":"EP001","shot_code":"SH010","step":"render","context":true}`.
+- An agent can filter by `step`, `employee`, `department`, `statuses`, and `ready_only`. The latter checks startable status, active assignee, dependencies, and the legacy production stage rules. The output includes task IDs and prerequisites; actual write calls still enforce all dependencies and permissions.
+- Set `context:true` only when the latest deliverable/review/preview/comment context is needed. Use `get_task` with `detail:true` and `history_limit` when additional history is necessary. `get_project` with `include_people:true` adds available departments/staff; `detail:true` adds descriptions and notes.
+- Use `limit` and `offset` on lists. For a bounded shot/annotation/playlist page, follow `next_offset`. For append-only work sync, use `get_changes` with its fixed `until` watermark and `next_cursor`, then reuse the watermark for the next cycle; keep a small overlap to handle late commits. It is a change feed, not an immutable event log or a deletion audit.
+- `get_review_annotations` defaults to short notes and frame/time metadata, optionally filtered by frame or time range. It never sends raw geometry or media. Use `detail:true` for longer notes.
+- `batch_task_work_status` applies a bounded set of guarded start/block operations atomically. The Director's write OAuth consent remains mandatory. No auto-approval, publishing, deletion, or account edits are exposed.
+
+These filters reduce model input and are **not** a new per-agent security boundary. Currently the OAuth identity is the single authorized Director; no autonomous agent runtime or separate agent accounts are created. A future multi-agent deployment should add per-agent authorization before granting real independent access.

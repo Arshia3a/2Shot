@@ -16,7 +16,7 @@ const pad=(n:number,w=2)=>String(n).padStart(w,'0')
 function timecode(ms:number){const t=Math.max(0,Math.round(ms));return pad(Math.floor(t/3600000))+':'+pad(Math.floor(t/60000)%60)+':'+pad(Math.floor(t/1000)%60)+'.'+pad(t%1000,3)}
 function markSeek(m:Mark){return m.frame!==null&&m.frame_rate!==null?(m.frame+.1)*1000/m.frame_rate:(m.time_ms??0)+1}
 function equal(a:Draft,b:Draft){return JSON.stringify(a)===JSON.stringify(b)}
-export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,initialMs,initialTool}:{asset:Item,title:string,close:()=>void,canEdit:boolean,reviewDecision?:()=>void, initialMs?:number, initialTool?:Tool, request:(path:string,body?:any,method?:string)=>Promise<any>}){
+export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,initialMs,initialTool,initialFps}:{asset:Item,title:string,close:()=>void,canEdit:boolean,reviewDecision?:()=>void, initialMs?:number, initialTool?:Tool, initialFps?:number, request:(path:string,body?:any,method?:string)=>Promise<any>}){
  const video=asset.media_type.startsWith('video/')
  const media=useRef<HTMLVideoElement>(null),dialog=useRef<HTMLDialogElement>(null),svg=useRef<SVGSVGElement>(null)
  const [size,setSize]=useState({w:16,h:9}),[ready,setReady]=useState(false)
@@ -34,7 +34,7 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,i
  const path='media-reviews/'+asset.id
  const url='/api/v1/deliverables/'+asset.id+'/download?inline=true'
  function adopt(data:Overlay){
-   const d={marks:data.marks,fps:data.fps};setDoc(d);setBase(d);setRevision(data.revision);setFpsInput(data.fps==null?'':String(data.fps));setPast([]);setFuture([]);setSelected(null);setLoaded(true)
+   const d={marks:data.marks,fps:data.fps};const seeded=video&&canEdit&&data.fps===null&&initialFps?{...d,fps:initialFps}:d;setDoc(seeded);setBase(d);setRevision(data.revision);setFpsInput(seeded.fps==null?'':String(seeded.fps));setPast([]);setFuture([]);setSelected(null);setLoaded(true)
  }
  useEffect(()=>{dialog.current?.showModal();return()=>dialog.current?.close()},[])
  useEffect(()=>{let valid=true;setError('');setLoaded(false)

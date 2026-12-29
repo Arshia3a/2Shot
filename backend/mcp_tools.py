@@ -12,6 +12,7 @@ from .models import Project, Stage, Task, Department, Employee, Deliverable, Rev
 from .workflow import visible, accessible, get, transition, leads
 from .media_review import read as read_overlay
 from .mcp_auth import authorized, challenge
+from .review_playlists import listing as list_review_playlists, owned as owned_playlist, representation as playlist_representation
 from .access import require
 
 mcp=APIRouter(tags=['Private MCP'])
@@ -32,6 +33,10 @@ class ListTasks(Input):
     project:UUID|None=None
     status:Literal['Backlog','Assigned','In Progress','Blocked','Waiting for Review','Approved','Revision Required','Rejected','Completed','Cancelled']|None=None
     limit:int=Field(50,ge=1,le=100)
+class PlaylistQuery(Input):
+    project:UUID|None=None
+class PlaylistRef(Input):
+    playlist:UUID
 class PreviewRef(Input):
     asset:UUID
 class NewProject(Input):
@@ -109,6 +114,12 @@ def tool_annotations(s,u,d):
     return {k:v for k,v in r.items() if k!='marks'}|{'annotations':[
         {k:m[k] for k in ('id','kind','text','comment','time_ms','frame','frame_rate','color') if k in m} for m in r['marks']]}
 
+def tool_playlists(s,u,d):
+    return list_review_playlists(s,u,d.project)[:50]
+
+def tool_playlist(s,u,d):
+    return playlist_representation(s,u,owned_playlist(s,u,d.playlist))
+
 def tool_create_project(s,u,d):
     # Existing validated resource path, no ability to edit publication links or skip gates.
     class Create(NewProject):
@@ -141,6 +152,8 @@ TOOLS={
  'list_tasks':(ListTasks,tool_tasks,True,'List tasks, optionally filtered by project and state, including due date and progress.'),
  'get_task':(TaskRef,tool_task,True,'Read one task, immutable version history, review decisions, comments and preview asset IDs.'),
  'get_review_annotations':(PreviewRef,tool_annotations,True,'Read annotation notes, labels, exact timecodes, frame numbers and immutable deliverable version for a preview asset.'),
+ 'list_review_playlists':(PlaylistQuery,tool_playlists,True,'List private saved review playlists and their ordered shot group references for a project.'),
+ 'get_review_playlist':(PlaylistRef,tool_playlist,True,'Get one saved review playlist with ordered shots, selected primary and comparison previews, and source FPS.'),
  'create_project':(NewProject,tool_create_project,False,'Create a planned project with the existing 13-stage workflow. Only create when the director explicitly asks; never publish or auto-approve.'),
  'create_task':(NewTask,tool_create_task,False,'Create a task under a real project and stage using department IDs from get_project. The Director is the reviewer.'),
  'add_task_comment':(NewComment,tool_comment,False,'Add a new note to a specified task. Does not change review status or modify existing comments.'),

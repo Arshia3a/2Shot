@@ -54,7 +54,7 @@ def test_oauth_and_private_tools():
         header={'Authorization':'Bearer '+readonly['access_token']}
         assert connector.post('/mcp',json=initial,headers=header).json()['result']['serverInfo']['name']=='2Shot Studio'
         ls=connector.post('/mcp',headers=header,json={'jsonrpc':'2.0','id':2,'method':'tools/list'})
-        assert {x['name'] for x in ls.json()['result']['tools']}=={'list_projects','get_project','list_tasks','get_task','get_review_annotations','create_project','create_task','add_task_comment','change_task_work_status'}
+        assert {x['name'] for x in ls.json()['result']['tools']}=={'list_projects','get_project','list_tasks','get_task','get_review_annotations','list_review_playlists','get_review_playlist','create_project','create_task','add_task_comment','change_task_work_status'}
         assert call(readonly['access_token'],'create_project',{'name':'must not be created'})['isError']
         assert not call(readonly['access_token'],'list_projects',{})['isError']
         writable=grant(True);a=writable['access_token']
@@ -65,6 +65,9 @@ def test_oauth_and_private_tools():
         assert p['status']=='Planned'
         detail=ok('get_project',{'project':p['id']})
         assert len(detail['stages'])==13
+        playlist=owner.post('/api/v1/review-playlists',json={'project':p['id'],'name':'QA cut','shots':[]}).json()
+        assert ok('get_review_playlist',{'playlist':playlist['id']})['name']=='QA cut'
+        assert ok('list_review_playlists',{'project':p['id']})[0]['id']==playlist['id']
         stage=detail['stages'][0]
         t=ok('create_task',{'name':'QA shot','project':p['id'],'stage':stage['id'],'department':stage['department']})
         ok('add_task_comment',{'task':t['id'],'note':'QA notes from connected ChatGPT'})

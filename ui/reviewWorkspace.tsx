@@ -3,6 +3,8 @@ import {active,api,find,Item,review,rows,useStudio} from './core'
 import {ReviewCanvas} from './mediaReview'
 import {renderMark} from './annotationGeometry'
 import type {Mark} from './annotationGeometry'
+import {fetchVideoTiming,frameClock,indexAt,timeAt,type VideoTiming} from './videoTiming'
+import {ReviewFrameStrip} from './reviewTimeline'
 
 type Shot={id:string;label:string;assets:string[];primary:string;compare:string|null;fps:number|null;still_seconds:number}
 type Playlist={id:string;project:string;name:string;revision:number;shots:Shot[]}
@@ -20,25 +22,6 @@ function Artwork({marks,size,ms,video}:{marks:Mark[];size:{w:number,h:number};ms
  {marks.filter(m=>!video||(m.time_ms!==null&&Math.abs(m.time_ms-ms)<(m.frame_rate?500/m.frame_rate:22))).map(m=><g key={m.id}>{renderMark(m,size)}</g>)}
  </svg>
 }
-
-function Timeline({duration,ms,fps,marks,seek}:{duration:number;ms:number;fps:number|null;marks:Mark[];seek:(n:number)=>void}){
- const [span,setSpan]=useState(160),[page,setPage]=useState(0)
- const total=fps&&duration>0?Math.max(1,Math.round(duration/1000*fps)):0
- const current=fps?clamp(Math.round(ms/1000*fps),Math.max(0,total-1)):0
- const start=clamp(page*span,Math.max(0,total-span))
- const count=Math.min(span,total-start)
- const markerFrames=useMemo(()=>new Set(marks.filter(m=>m.time_ms!==null).map(m=>Math.round((m.time_ms||0)/1000*(fps||1)))),[marks,fps])
- useEffect(()=>{if(fps&&total&&!(current>=start&&current<start+count))setPage(Math.floor(current/span))},[current,total,span])
- return <div className="rw-timeline" aria-label="Review timeline">
-   <div className="rw-ruler">
-     <input aria-label="Timeline time" type="range" min="0" max={Math.max(1,Math.round(duration))} step="1" disabled={!duration} value={clamp(ms,duration)} onChange={e=>seek(e.target.valueAsNumber)}/>
-     {duration>0&&marks.filter(m=>m.time_ms!==null).map(m=><button type="button" className="rw-marker" title={stamp(m.time_ms!)+' · '+(m.comment||m.text||'Annotation')} aria-label={'Seek annotation '+stamp(m.time_ms!)} key={m.id} style={{left:(clamp(m.time_ms!,duration)/duration*100)+'%',background:'#eb3555'}} onClick={()=>seek(m.frame!==null&&m.frame_rate?frameTime(m.frame,m.frame_rate):m.time_ms!+1)}/>)}
-   </div>
-   {fps&&total>0?<><div className="rw-frame-tools"><small>{current+1}/{total} frames · {fps} FPS (CFR)</small><button type="button" disabled={start===0} onClick={()=>{const p=Math.max(0,Math.floor(start/span)-1);setPage(p);seek(frameTime(p*span,fps))}}>‹ {span}</button><button type="button" disabled={start+count>=total} onClick={()=>{const p=Math.floor(start/span)+1;setPage(p);seek(frameTime(Math.min(total-1,p*span),fps))}}>{span} ›</button><label>Zoom <select aria-label="Frame ruler zoom" value={span} onChange={e=>{setSpan(Number(e.target.value));setPage(Math.floor(current/Number(e.target.value)))}}><option value="40">40 frames</option><option value="160">160 frames</option><option value="320">320 frames</option></select></label></div>
-   <div className="rw-frames" style={{gridTemplateColumns:'repeat('+Math.max(1,count)+', minmax(4px,1fr))'}}> {Array.from({length:count},(_,i)=>start+i).map(f=><button type="button" key={f} aria-label={'Frame '+f} title={'Frame '+f+' · '+stamp(f*1000/fps)} className={(current===f?'current ':'')+(markerFrames.has(f)?'marked ':'')+(f%10===0?'major':'')} onClick={()=>seek(frameTime(f,fps))}>{span===40||f%10===0?f:''}</button>)}</div></>:<small>Time-based ruler · choose the source constant frame rate to reveal individual frames.</small>}
- </div>
-}
-
 
 function LazyThumbnail({asset,onDuration}:{asset:Item,onDuration?:(ms:number)=>void}){
  const ref=useRef<HTMLSpanElement>(null),[seen,setSeen]=useState(false)
@@ -80,6 +63,11 @@ export function ReviewWorkspace({initialProject,initialPlaylist}:{initialProject
  const workspaceRef=useRef<HTMLElement>(null)
  const [annotationTool,setAnnotationTool]=useState<'pen'|'arrow'|'rect'|'ellipse'|'text'|'select'>('pen')
  const [ms,setMs]=useState(0),[fpsText,setFpsText]=useState('')
+ const msRef=useRef(0),pendingSeek=useRef(false)
+ function updateMs(value:number){msRef.current=value;setMs(value)}
+ const [volume,setVolume]=useState(.8),volumeRef=useRef(.8)
+ function changeVolume(n:number){const v=clamp(n,1);volumeRef.current=v;setVolume(v);if(aRef.current)aRef.current.volume=v;if(v>0)setMute(false)}
+ const [videoTimings,setVideoTimings]=useState<Record<string,VideoTiming>>({})
  const [durations,setDurations]=useState<Record<string,number>>({})
  function rememberDuration(id:string,n:number){if(Number.isFinite(n)&&n>0)setDurations(old=>old[id]===Math.round(n)?old:{...old,[id]:Math.round(n)})}
  const [overlays,setOverlays]=useState<Record<string,Overlay>>({}),[annotation,setAnnotation]=useState<Item|null>(null),[annotationMs,setAnnotationMs]=useState(0)
@@ -100,8 +88,11 @@ export function ReviewWorkspace({initialProject,initialPlaylist}:{initialProject
  const secondary=compare?media.find(a=>a.id===shot?.compare):undefined
  const firstOverlay=primary?overlays[primary.id]:undefined
  const secondOverlay=secondary?overlays[secondary.id]:undefined
- const fps=shot?.fps??firstOverlay?.fps??null
- const duration=primary?(isVideo(primary)?(durations[primary.id]||primary.duration_ms||0):(shot?.still_seconds||2)*1000):0
+ const explicitFps=shot?.fps??firstOverlay?.fps??null
+ const duration=primary?(isVideo(primary)?(durations[primary.id]||primary.duration_ms||videoTimings[primary.id]?.duration_ms||0):(shot?.still_seconds||2)*1000):0
+ const clock=frameClock(duration,explicitFps,primary?videoTimings[primary.id]||null:null)
+ const fps=clock.exactRate
+ useEffect(()=>{if(!primary||!isVideo(primary)||explicitFps!==null||videoTimings[primary.id])return;let active=true;const id=primary.id;fetchVideoTiming(id,api).then(r=>{if(active)setVideoTimings(old=>({...old,[id]:r}))});return()=>{active=false}},[primary?.id,explicitFps])
  let offset=0
  const segments:Segment[]=(draft?.shots||[]).map((s,i)=>{
    const a=media.find(x=>x.id===s.primary)
@@ -117,24 +108,26 @@ export function ReviewWorkspace({initialProject,initialPlaylist}:{initialProject
  function stageName(a:Item){return find(d,'pipeline',stageOf(a))?.name||'Project attachment'}
  function versionOf(a:Item){return a.version?find(d,'versions',a.version):undefined}
  function caption(a:Item){return stageName(a)+' · '+(versionOf(a)?'v'+versionOf(a)?.number:'Attachment')+' · '+(taskOf(a)?.name||a.name)+' / '+a.name}
- function adopt(p:Playlist|null){setDraft(p);setBase(p?JSON.stringify(clean(p)):'');setShotIndex(0);setMs(0);setPlaying(false);setCompare(!!p?.shots[0]?.compare)}
+ function adopt(p:Playlist|null){setDraft(p);setBase(p?JSON.stringify(clean(p)):'');setShotIndex(0);updateMs(0);setPlaying(false);setCompare(!!p?.shots[0]?.compare)}
  async function load(projectId:string,selectId?:string){const serial=++requestSerial.current;setBusy(true);setError('');try{const r:Playlist[]=await api('review-playlists?project='+encodeURIComponent(projectId));if(serial!==requestSerial.current)return;setLists(r);adopt(r.find(p=>p.id===selectId)||r[0]||null)}catch(e:any){if(serial===requestSerial.current)setError(e.message)}finally{if(serial===requestSerial.current)setBusy(false)}}
  useEffect(()=>{if(project)load(project,project===initialProject?initialPlaylist:undefined);else {setLists([]);adopt(null)}},[project])
  useEffect(()=>{if(!project&&projects.length)setProject(projects[0].id)},[projects.length])
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault()}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler)},[dirty])
  function editShot(patch:Partial<Shot>){if(!draft||!shot||!editable)return;setDraft({...draft,shots:draft.shots.map((s,i)=>i===idx?{...s,...patch}:s)})}
- function choose(i:number,keepPlaying=false){if(!draft?.shots.length)return;setShotIndex(clamp(i,draft.shots.length-1));setPlaying(keepPlaying);setMs(0);for(const el of [aRef.current,bRef.current])if(el){el.pause();if(Number.isFinite(el.duration))el.currentTime=0}}
+ function choose(i:number,keepPlaying=false){if(!draft?.shots.length)return;setShotIndex(clamp(i,draft.shots.length-1));setPlaying(keepPlaying);updateMs(0);for(const el of [aRef.current,bRef.current])if(el){el.pause();if(Number.isFinite(el.duration))el.currentTime=0}}
  function advance(){if(!draft||!shot)return;if(loopShot){seek(0,false);setLoopNonce(n=>n+1);aRef.current?.play().catch(()=>setPlaying(false));return}if(idx+1<draft.shots.length)choose(idx+1,true);else if(loop)choose(0,true);else setPlaying(false)}
  function seek(target:number,stop=true){
    const el=aRef.current,other=bRef.current
    const t=clamp(target,Math.max(0,duration-.1))
+   if(el)pendingSeek.current=true
    if(stop){setPlaying(false);el?.pause();other?.pause()}
    if(el&&Number.isFinite(el.duration))el.currentTime=clamp(t/1000,Math.max(0,el.duration-.0001))
    if(other&&Number.isFinite(other.duration))other.currentTime=clamp(t/1000,Math.max(0,other.duration-.0001))
-   setMs(t)
+   updateMs(t)
  }
+ function stepFrame(n:number){if(isVideo(primary)&&clock.count)seek(timeAt(indexAt(msRef.current,clock)+n,clock))}
  useEffect(()=>{
-   setMediaError('');setMs(0);const a=aRef.current,b=bRef.current;setSizeA({w:a?.videoWidth||16,h:a?.videoHeight||9});setSizeB({w:b?.videoWidth||16,h:b?.videoHeight||9});if(primary&&a&&Number.isFinite(a.duration))rememberDuration(primary.id,a.duration*1000);if(secondary&&b&&Number.isFinite(b.duration))rememberDuration(secondary.id,b.duration*1000)
+   setMediaError('');pendingSeek.current=false;updateMs(0);const a=aRef.current,b=bRef.current;setSizeA({w:a?.videoWidth||16,h:a?.videoHeight||9});setSizeB({w:b?.videoWidth||16,h:b?.videoHeight||9});if(primary&&a&&Number.isFinite(a.duration))rememberDuration(primary.id,a.duration*1000);if(secondary&&b&&Number.isFinite(b.duration))rememberDuration(secondary.id,b.duration*1000)
    setFpsText(shot?.fps==null?'':String(shot.fps))
  },[primary?.id,idx,reloadMedia])
  useEffect(()=>{
@@ -148,15 +141,16 @@ export function ReviewWorkspace({initialProject,initialPlaylist}:{initialProject
    const el=aRef.current
    if(!el||typeof el.requestVideoFrameCallback!=='function')return
    let handle=0,live=true
-   const tick:VideoFrameRequestCallback=(_,meta)=>{if(live){setMs(Math.round(meta.mediaTime*1000));handle=el.requestVideoFrameCallback(tick)}}
+   const tick:VideoFrameRequestCallback=(_,meta)=>{if(live){if(!pendingSeek.current&&!el.seeking)updateMs(Math.round(meta.mediaTime*1000));handle=el.requestVideoFrameCallback(tick)}}
    handle=el.requestVideoFrameCallback(tick);return()=>{live=false;el.cancelVideoFrameCallback(handle)}
  },[primary?.id,reloadMedia,idx])
  useEffect(()=>{
    if(!playing||!primary)return
-   if(!isVideo(primary)){const start=performance.now(),at=ms;let timer=window.setInterval(()=>{const n=at+(performance.now()-start)*rate;setMs(Math.min(n,duration));if(n>=duration&&duration>0){clearInterval(timer);advance()}},40);return()=>clearInterval(timer)}
+   if(!isVideo(primary)){const start=performance.now(),at=ms;let timer=window.setInterval(()=>{const n=at+(performance.now()-start)*rate;updateMs(Math.min(n,duration));if(n>=duration&&duration>0){clearInterval(timer);advance()}},40);return()=>clearInterval(timer)}
  },[playing,primary?.id,duration,rate,idx,loop,loopShot,loopNonce])
  useEffect(()=>{
    const a=aRef.current,b=bRef.current
+   if(playing)pendingSeek.current=false
    for(const el of [a,b])if(el){el.playbackRate=rate;if(playing){if(el===a&&el.ended)el.currentTime=0;el.play().catch(()=>{setMediaError('Playback blocked. Press Play again.');setPlaying(false)})}else el.pause()}
  },[playing,primary?.id,secondary?.id,rate,reloadMedia,idx])
  useEffect(()=>{
@@ -183,23 +177,30 @@ export function ReviewWorkspace({initialProject,initialPlaylist}:{initialProject
  function group(mode:'add'|'edit'){if(!draft||!editable)return;setPlaying(false);setGroupEditor(mode);setGroupName(mode==='edit'&&shot?shot.label:'Shot '+String(draft.shots.length+1).padStart(3,'0'));setGroupIds(mode==='edit'&&shot?shot.assets:[]);setGroupSearch('')}
  function finishGroup(){if(!draft||!groupName.trim()||!groupIds.length||!editable)return;const ids=groupIds.filter(id=>media.some(a=>a.id===id));if(!ids.length)return;const prev=groupEditor==='edit'?shot:undefined;const first=prev&&ids.includes(prev.primary)?prev.primary:ids[0];const next=prev?.compare&&ids.includes(prev.compare)&&prev.compare!==first?prev.compare:ids.find(id=>id!==first)||null
    const item:Shot={id:prev?.id||crypto.randomUUID(),label:groupName.trim(),assets:ids,primary:first,compare:next,fps:prev?.fps??null,still_seconds:prev?.still_seconds??2}
-   setDraft({...draft,shots:prev?draft.shots.map((s,i)=>i===idx?item:s):[...draft.shots,item]});if(!prev)setShotIndex(draft.shots.length);setGroupEditor(null);setCompare(!!next);setMs(0)
+   setDraft({...draft,shots:prev?draft.shots.map((s,i)=>i===idx?item:s):[...draft.shots,item]});if(!prev)setShotIndex(draft.shots.length);setGroupEditor(null);setCompare(!!next);updateMs(0)
  }
  function order(delta:number){if(!draft||!editable)return;const n=idx+delta;if(n<0||n>=draft.shots.length)return;const items=[...draft.shots];[items[idx],items[n]]=[items[n],items[idx]];setDraft({...draft,shots:items});setShotIndex(n)}
- function chooseCard(i:number,id:string){if(!draft||!editable)return;const card=draft.shots[i];if(i===idx){setPlaying(false);setMs(0)}setDraft({...draft,shots:draft.shots.map((s,n)=>n===i?{...s,primary:id,compare:s.compare===id?null:s.compare}:s)})}
+ function chooseCard(i:number,id:string){if(!draft||!editable)return;const card=draft.shots[i];if(i===idx){setPlaying(false);updateMs(0)}setDraft({...draft,shots:draft.shots.map((s,n)=>n===i?{...s,primary:id,compare:s.compare===id?null:s.compare}:s)})}
  function batchShots(){if(!draft||!editable||!groupIds.length)return;const selected=groupIds.map(id=>media.find(a=>a.id===id)).filter((a):a is Item=>!!a).slice(0,100-draft.shots.length);if(!selected.length)return;const items:Shot[]=selected.map(a=>({id:crypto.randomUUID(),label:(taskOf(a)?.name||a.name).slice(0,120),assets:[a.id],primary:a.id,compare:null,fps:null,still_seconds:2}));setShotIndex(draft.shots.length);setDraft({...draft,shots:[...draft.shots,...items]});setGroupEditor(null);setPlaying(false);setCompare(false)}
  function removeShot(){if(!draft||!editable||!shot)return;setPlaying(false);setDraft({...draft,shots:draft.shots.filter((_,i)=>i!==idx)});setShotIndex(Math.max(0,Math.min(idx,draft.shots.length-2)))}
- function annotate(a:Item,other=false,tool:typeof annotationTool='pen'){setPlaying(false);setAnnotationTool(tool);const t=other?(bRef.current?.currentTime||0)*1000:ms;setAnnotationMs(!other&&fps?frameTime(Math.round(t/1000*fps),fps):t+.2);setAnnotation(a)}
+ function annotate(a:Item,other=false,tool:typeof annotationTool='pen'){setPlaying(false);setAnnotationTool(tool);const t=other?(bRef.current?.currentTime||0)*1000:ms;setAnnotationMs(!other&&isVideo(primary)?timeAt(indexAt(t,clock),clock):t+.2);setAnnotation(a)}
  const annVersion=annotation?.version?find(d,'versions',annotation.version):undefined
  const annTask=annotation?taskOf(annotation):undefined
  const annCan=!!annotation&&editable&&(admin||!!annTask&&(lead(annTask.department)||annTask.employee===d.me||annTask.reviewer===d.me))
  const annDecision=annVersion&&editable&&annVersion.status===review&&annTask&&(admin||annTask.reviewer===d.me)&&!rows(d,'reviews').some(r=>r.version===annVersion.id)
- useEffect(()=>{const handler=(e:KeyboardEvent)=>{if(document.querySelector('dialog[open]')||['INPUT','TEXTAREA','SELECT','BUTTON'].includes((e.target as HTMLElement)?.tagName))return;if(e.code==='Space'&&primary){e.preventDefault();setPlaying(p=>!p)}else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&fps&&isVideo(primary)){e.preventDefault();seek(frameTime(clamp(Math.round(ms/1000*fps)+(e.key==='ArrowLeft'?-1:1),Math.max(0,Math.ceil(duration/1000*fps)-1)),fps))}};window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler)},[primary?.id,fps,ms,duration])
+ useEffect(()=>{const handler=(e:KeyboardEvent)=>{
+   if(document.querySelector('dialog[open]')||!primary)return
+   const target=e.target
+   if(target instanceof Element&&target.closest('textarea,select,input:not([type=range]),[contenteditable=true]'))return
+   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){if(isVideo(primary)){e.preventDefault();stepFrame(e.key==='ArrowLeft'?-1:1)}}
+   else if(e.key==='ArrowUp'||e.key==='ArrowDown'){if(isVideo(primary)){e.preventDefault();changeVolume(volumeRef.current+(e.key==='ArrowUp'?.05:-.05))}}
+   else if(e.code==='Space'&&!(target instanceof Element&&target.closest('button'))){e.preventDefault();setPlaying(p=>!p)}
+ };window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler)},[primary?.id,duration,clock.count,clock.fps,clock.timestamps])
  function viewport(a:Item|undefined,side:'primary'|'compare'){
    const left=side==='primary',ref=left?aRef:bRef,size=left?sizeA:sizeB,setSize=left?setSizeA:setSizeB
    return <div className="rw-view"><div className="rw-viewhead"><span className="rw-side">{left?'A':'B'}</span><strong>{a?stageName(a)+' · '+(versionOf(a)?'v'+versionOf(a)?.number:'Attachment'):'Choose comparison'}</strong>{a&&<button type="button" onClick={()=>annotate(a,!left)}>Annotate</button>}{a&&a.task&&<button type="button" onClick={()=>{if(canLeave())go('tasks',a.task,'Versions')}}>Versions</button>}</div>
      <div className="rw-picture">
-     {a?(isVideo(a)?<video key={a.id+'-'+reloadMedia+'-'+idx} ref={ref} src={url(a.id)} muted={!left||mute} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});v.playbackRate=rate;rememberDuration(a.id,v.duration*1000);if(!left)v.currentTime=clamp(ms/1000,Math.max(0,v.duration-.001));if(playing)v.play().catch(()=>setPlaying(false))}} onTimeUpdate={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onSeeked={e=>{if(left&&typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(e.currentTarget.currentTime*1000)}} onEnded={()=>{if(left&&playing)advance()}} onError={()=>{setPlaying(false);setMediaError('Could not load '+a.name+'. Reload the preview to refresh its link.')}}/>:<img key={a.id+'-'+reloadMedia+'-'+idx} src={url(a.id)} alt={a.name} onLoad={e=>setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight})} onError={()=>setMediaError('Could not load '+a.name)}/>):<div className="rw-empty">Add another stage or version to this shot group.</div>}
+     {a?(isVideo(a)?<video key={a.id+'-'+reloadMedia+'-'+idx} ref={ref} src={url(a.id)} muted={!left||mute} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});v.playbackRate=rate;v.volume=volumeRef.current;rememberDuration(a.id,v.duration*1000);if(!left)v.currentTime=clamp(ms/1000,Math.max(0,v.duration-.001));if(playing)v.play().catch(()=>setPlaying(false))}} onTimeUpdate={e=>{if(left&&!pendingSeek.current&&typeof e.currentTarget.requestVideoFrameCallback!=='function')updateMs(e.currentTarget.currentTime*1000)}} onSeeked={e=>{if(left&&!e.currentTarget.seeking){pendingSeek.current=false;updateMs(Math.round(e.currentTarget.currentTime*1000))}}} onEnded={()=>{if(left&&playing)advance()}} onError={()=>{setPlaying(false);setMediaError('Could not load '+a.name+'. Reload the preview to refresh its link.')}}/>:<img key={a.id+'-'+reloadMedia+'-'+idx} src={url(a.id)} alt={a.name} onLoad={e=>setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight})} onError={()=>setMediaError('Could not load '+a.name)}/>):<div className="rw-empty">Add another stage or version to this shot group.</div>}
      {a&&showMarks&&<Artwork size={size} marks={(left?firstOverlay:secondOverlay)?.marks||[]} video={!!isVideo(a)} ms={left?ms:(bRef.current?.currentTime??ms/1000)*1000}/>}
      </div>{selector(side,a)}</div>
  }
@@ -210,19 +211,19 @@ export function ReviewWorkspace({initialProject,initialPlaylist}:{initialProject
   {error&&<p role="alert" className="error">{error}</p>}{mediaError&&<p role="alert" className="error">{mediaError} <button type="button" onClick={()=>setReloadMedia(x=>x+1)}>Reload previews</button></p>}
   {draft&&<><div className="rw-caption"><label>Playlist title <input aria-label="Playlist title" value={draft.name} maxLength={120} disabled={!editable} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><strong>{shot?.label||'No shots'} · {draft.shots.length?idx+1:0}/{draft.shots.length}</strong><output role="status">{dirty?'Unsaved playlist changes':notice||'Saved playlist'}</output></div>
    <div className={'rw-viewports '+(compare?'compare':'')}>{viewport(primary,'primary')}{compare&&viewport(secondary,'compare')}</div>
-   <Timeline duration={duration} ms={ms} fps={isVideo(primary)?fps:null} marks={firstOverlay?.marks||[]} seek={seek}/>
+   {isVideo(primary)?<ReviewFrameStrip duration={duration} clock={clock} ms={ms} marks={firstOverlay?.marks||[]} seek={seek}/>:<div className="rw-timeline"><input aria-label="Timeline time" type="range" min="0" max={Math.max(1,duration)} value={clamp(ms,duration)} onChange={e=>seek(e.target.valueAsNumber)}/></div>}
    <PlaylistTimeline segments={segments} index={idx} ms={ms} choose={i=>choose(i,false)} onDuration={rememberDuration}/>
    <div className="rw-transport">
     <button type="button" aria-label="Previous shot" disabled={idx===0||!shot} onClick={()=>choose(idx-1,playing)}>⏮</button>
-    <button type="button" aria-label="Previous frame" disabled={!fps||!isVideo(primary)} onClick={()=>seek(frameTime(Math.max(0,Math.round(ms/1000*fps!)-1),fps!))}>‹ Frame</button>
+    <button type="button" aria-label="Previous frame" disabled={!clock.count||!isVideo(primary)} onClick={()=>stepFrame(-1)}>‹ Frame</button>
     <button type="button" className="primary" disabled={!primary||duration===0} onClick={()=>{if(!playing){if(ms>=duration-.1)seek(0,false);setPlaying(true)}else setPlaying(false)}}>{playing?'Pause':'Play playlist'}</button>
-    <button type="button" aria-label="Next frame" disabled={!fps||!isVideo(primary)} onClick={()=>seek(frameTime(Math.min(Math.max(0,Math.ceil(duration/1000*fps!)-1),Math.round(ms/1000*fps!)+1),fps!))}>Frame ›</button>
+    <button type="button" aria-label="Next frame" disabled={!clock.count||!isVideo(primary)} onClick={()=>stepFrame(1)}>Frame ›</button>
     <button type="button" aria-label="Next shot" disabled={!shot||idx>=draft.shots.length-1} onClick={()=>choose(idx+1,playing)}>⏭</button>
     <output>{stamp(ms)} / {stamp(duration)}</output>
     <label>Speed <select aria-label="Playback speed" value={rate} onChange={e=>setRate(Number(e.target.value))}><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
-    <button type="button" aria-pressed={loop} onClick={()=>{setLoop(!loop);setLoopShot(false)}}>Loop playlist</button><button type="button" aria-pressed={loopShot} onClick={()=>{setLoopShot(!loopShot);setLoop(false)}}>Loop shot</button><button aria-pressed={mute} type="button" onClick={()=>setMute(!mute)}>{mute?'Unmute':'Mute'}</button><button type="button" aria-pressed={showMarks} onClick={()=>setShowMarks(!showMarks)}>Annotations</button><button type="button" onClick={()=>{if(document.fullscreenElement)document.exitFullscreen?.();else workspaceRef.current?.requestFullscreen?.().catch(()=>setMediaError('Fullscreen unavailable'))}}>Full screen</button>
+    <button type="button" aria-pressed={loop} onClick={()=>{setLoop(!loop);setLoopShot(false)}}>Loop playlist</button><button type="button" aria-pressed={loopShot} onClick={()=>{setLoopShot(!loopShot);setLoop(false)}}>Loop shot</button><button aria-pressed={mute} type="button" onClick={()=>setMute(!mute)}>{mute?'Unmute':'Mute'}</button><label>Volume <input aria-label="Playlist volume" type="range" min="0" max="1" step=".05" value={volume} onChange={e=>changeVolume(e.target.valueAsNumber)}/>{Math.round(volume*100)}%</label><button type="button" aria-pressed={showMarks} onClick={()=>setShowMarks(!showMarks)}>Annotations</button><button type="button" onClick={()=>{if(document.fullscreenElement)document.exitFullscreen?.();else workspaceRef.current?.requestFullscreen?.().catch(()=>setMediaError('Fullscreen unavailable'))}}>Full screen</button>
     <button type="button" aria-pressed={compare} onClick={()=>{setCompare(!compare);if(!compare&&shot&&!shot.compare){const id=shot.assets.find(id=>id!==shot.primary);if(id)editShot({compare:id})}}}>Side by side</button>
-    {isVideo(primary)&&<label>Source FPS (CFR) <input aria-label="Playlist source frame rate" type="number" min="1" max="120" step="any" placeholder={fps?String(fps):'e.g. 25'} disabled={!editable} value={fpsText} onChange={e=>setFpsText(e.target.value)} onBlur={()=>{const f=fpsText===''?null:Number(fpsText);if(f===null||Number.isFinite(f)&&f>=1&&f<=120)editShot({fps:f});else setFpsText(shot?.fps==null?'':String(shot.fps))}}/></label>}
+    {isVideo(primary)&&<label>Source FPS (CFR) <input aria-label="Playlist source frame rate" type="number" min="1" max="120" step="any" placeholder={clock.timestamps?'VFR':clock.estimated?'24 (est.)':String(Number(clock.fps.toFixed(3)))} disabled={!editable} value={fpsText} onChange={e=>setFpsText(e.target.value)} onBlur={()=>{const f=fpsText===''?null:Number(fpsText);if(f===null||Number.isFinite(f)&&f>=1&&f<=120)editShot({fps:f});else setFpsText(shot?.fps==null?'':String(shot.fps))}}/></label>}
    <div className="rw-annotate-tools" aria-label="Frame annotation toolbar">{(['pen','arrow','rect','ellipse','text'] as const).map(t=><button type="button" key={t} disabled={!primary||!editable} onClick={()=>primary&&annotate(primary,false,t)}>{({pen:'✎ Pen',arrow:'↗ Arrow',rect:'□ Rectangle',ellipse:'○ Circle',text:'T Text'})[t]}</button>)}</div></div>
    <div className="rw-cut"><div className="rw-cuthead"><strong>Playlist · {draft.shots.length} shots</strong><button type="button" onClick={()=>group('add')} disabled={!editable||!media.length||draft.shots.length>=100}>＋ Add shot</button><button type="button" onClick={()=>group('edit')} disabled={!shot||!editable}>Group previews</button><button type="button" onClick={()=>order(-1)} disabled={!editable||idx===0}>Move left</button><button type="button" onClick={()=>order(1)} disabled={!editable||idx>=draft.shots.length-1}>Move right</button><button type="button" onClick={removeShot} disabled={!editable||!shot}>Remove shot</button></div>
    <div className="rw-cards">{draft.shots.map((s,i)=>{const preview=media.find(a=>a.id===s.primary);const cardAssets=s.assets.map(id=>media.find(a=>a.id===id)).filter((a):a is Item=>!!a);const stage=preview?stageOf(preview):'';const stages=Array.from(new Set(cardAssets.map(stageOf)));return <article key={s.id} data-current={idx===i} className="rw-card"><button type="button" aria-pressed={idx===i} className="rw-card-open" onClick={()=>choose(i)}><span className="rw-thumb">{preview?<LazyThumbnail asset={preview} onDuration={n=>rememberDuration(preview.id,n)}/>:'No preview'}</span><strong>{String(i+1).padStart(2,'0')} / {s.label}</strong></button><select aria-label={s.label+' stage'} disabled={!editable} value={stage} onChange={e=>{const found=cardAssets.filter(a=>stageOf(a)===e.target.value).sort((a,b)=>(versionOf(b)?.number||0)-(versionOf(a)?.number||0))[0];if(found)chooseCard(i,found.id)}}>{stages.map(st=><option key={st} value={st}>{find(d,'pipeline',st)?.name||'Attachment'}</option>)}</select><select aria-label={s.label+' version'} disabled={!editable} value={s.primary} onChange={e=>chooseCard(i,e.target.value)}>{cardAssets.filter(a=>stageOf(a)===stage).sort((a,b)=>(versionOf(b)?.number||0)-(versionOf(a)?.number||0)).map(a=><option key={a.id} value={a.id}>{versionOf(a)?'v'+versionOf(a)?.number:'Attachment'} · {a.name}</option>)}</select><small>{s.assets.length} linked previews</small></article>})}{!draft.shots.length&&<p>Add each shot, then explicitly group its Layout, Animation, Render and other task-version previews.</p>}</div></div>

@@ -16,16 +16,16 @@ const pad=(n:number,w=2)=>String(n).padStart(w,'0')
 function timecode(ms:number){const t=Math.max(0,Math.round(ms));return pad(Math.floor(t/3600000))+':'+pad(Math.floor(t/60000)%60)+':'+pad(Math.floor(t/1000)%60)+'.'+pad(t%1000,3)}
 function markSeek(m:Mark){return m.frame!==null&&m.frame_rate!==null?(m.frame+.1)*1000/m.frame_rate:(m.time_ms??0)+1}
 function equal(a:Draft,b:Draft){return JSON.stringify(a)===JSON.stringify(b)}
-export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request}:{asset:Item,title:string,close:()=>void,canEdit:boolean,reviewDecision?:()=>void, request:(path:string,body?:any,method?:string)=>Promise<any>}){
+export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,initialMs,initialTool}:{asset:Item,title:string,close:()=>void,canEdit:boolean,reviewDecision?:()=>void, initialMs?:number, initialTool?:Tool, request:(path:string,body?:any,method?:string)=>Promise<any>}){
  const video=asset.media_type.startsWith('video/')
  const media=useRef<HTMLVideoElement>(null),dialog=useRef<HTMLDialogElement>(null),svg=useRef<SVGSVGElement>(null)
  const [size,setSize]=useState({w:16,h:9}),[ready,setReady]=useState(false)
  const [doc,setDoc]=useState<Draft>(empty),[base,setBase]=useState<Draft>(empty),[revision,setRevision]=useState(0),[loaded,setLoaded]=useState(false)
- const [past,setPast]=useState<Draft[]>([]),[future,setFuture]=useState<Draft[]>([]),[tool,setTool]=useState<Tool>('pen')
+ const [past,setPast]=useState<Draft[]>([]),[future,setFuture]=useState<Draft[]>([]),[tool,setTool]=useState<Tool>(initialTool||'pen')
  const [color,setColor]=useState('#ff4d61'),[width,setWidth]=useState(.006),[text,setText]=useState(''),[note,setNote]=useState('')
  const [selected,setSelected]=useState<string|null>(null),[drawing,setDrawing]=useState<Mark|null>(null)
  const [playing,setPlaying]=useState(false),[seeking,setSeeking]=useState(false),[ms,setMs]=useState(0),[duration,setDuration]=useState(0)
- const restoreFrame=useRef<number|null>(null)
+ const restoreFrame=useRef<number|null>(initialMs??null)
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState(''),[reload,setReload]=useState(0)
  const [fpsInput,setFpsInput]=useState('')
  const drag=useRef<{mark:Mark,point:Point,move:boolean}|null>(null)
@@ -38,7 +38,7 @@ export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request}:
  }
  useEffect(()=>{dialog.current?.showModal();return()=>dialog.current?.close()},[])
  useEffect(()=>{let valid=true;setError('');setLoaded(false)
-   request(path).then((r:Overlay)=>{if(valid){adopt(r);if(video&&r.marks.length){const mark=r.marks[r.marks.length-1];if(mark.time_ms!==null){const t=markSeek(mark);if(media.current?.readyState)seek(t);else restoreFrame.current=t}}setStatus('Loaded · revision '+r.revision)}}).catch(e=>{if(valid)setError(e.message)})
+   request(path).then((r:Overlay)=>{if(valid){adopt(r);if(video&&initialMs===undefined&&r.marks.length){const mark=r.marks[r.marks.length-1];if(mark.time_ms!==null){const t=markSeek(mark);if(media.current?.readyState)seek(t);else restoreFrame.current=t}}setStatus('Loaded · revision '+r.revision)}}).catch(e=>{if(valid)setError(e.message)})
    return()=>{valid=false}
  },[path,reload])
  useEffect(()=>{if(!loaded)return

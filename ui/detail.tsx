@@ -2,6 +2,7 @@ import React,{useState} from 'react'
 import {ArrowLeft,Check,Paperclip,Plus,ShieldCheck,X,ExternalLink} from 'lucide-react'
 import {active,Assets,Avatar,Badge,Blank,date,find,Item,Like,name,review,rows,Screen,Tabs,useStudio} from './core'
 import {Feed,ProjectCard,TaskLine} from './lists'
+import {ReviewWorkspace} from './reviewWorkspace'
 
 export function Version({v}:{v:Item}){
   const {d,go,open,admin}=useStudio()
@@ -20,15 +21,15 @@ export function Version({v}:{v:Item}){
 }
 export function Reviews(){
   const {d,go}=useStudio()
-  const [tab,set]=useState('Pending')
+  const [tab,set]=useState('Playlists')
   const versions=rows(d,'versions').filter(v=>tab!=='Pending'||v.status===review)
   const stages=rows(d,'pipeline').filter(s=>s.status===review)
-  return <><div className="row"><h1>Reviews</h1><Tabs values={['Pending','All versions']} value={tab} onChange={set}/></div>
-    <div className="columns"><section className="panel"><h2>Deliverables</h2>
+  return <><div className="row"><h1>Reviews</h1><Tabs values={['Playlists','Pending','All versions']} value={tab} onChange={set}/></div>
+    {tab==='Playlists'?<ReviewWorkspace/>:<div className="columns"><section className="panel"><h2>Deliverables</h2>
       {versions.map(v=><Version key={v.id} v={v}/>)}{!versions.length&&<Blank>No submissions here</Blank>}</section>
       <section className="panel"><h2>Stage approvals</h2>{stages.map(s=><button className="line full" key={s.id} onClick={()=>go('projects',s.project,'Pipeline')}>
         <ShieldCheck/>{s.name}<small>{name(d,'projects',s.project)}</small></button>)}
-      {!stages.length&&<Blank>No open stage reviews</Blank>}</section></div></>
+      {!stages.length&&<Blank>No open stage reviews</Blank>}</section></div>}</>
 }
 function Actions({r,collection}:{r:Item,collection:string}){
   const {d,open,lead,admin}=useStudio()

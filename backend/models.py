@@ -234,3 +234,12 @@ class MCPToken(SQLModel, table=True):
     expires: datetime = Field(sa_type=DateTime(timezone=True), index=True)
     refresh_expires: datetime = Field(sa_type=DateTime(timezone=True))
     created: datetime = Field(default_factory=now, sa_type=DateTime(timezone=True))
+
+
+class ReviewPlaylist(Record, table=True):
+    """Ordered, owner-private review cut with explicit shot/preview mappings."""
+    project: UUID = Field(foreign_key='project.id', ondelete='CASCADE', index=True)
+    owner: UUID = Field(foreign_key='employee.id', ondelete='CASCADE', index=True)
+    name: str = Field(max_length=120)
+    revision: int = 1
+    shots: list = Field(default_factory=list, sa_type=JSONB)

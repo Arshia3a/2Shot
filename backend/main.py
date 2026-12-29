@@ -11,6 +11,7 @@ from .resources import api
 from .queries import queries
 from .files import files, cloud_store
 from .media_review import media_reviews
+from .review_playlists import playlists
 from .project_cleanup import cleanup
 from .mcp_auth import oauth
 from .mcp_tools import mcp
@@ -29,7 +30,7 @@ async def lifespan(app):
 
 
 app=FastAPI(title='2Shot Studio',version='1.0',lifespan=lifespan,docs_url='/api/v1/docs')
-for router in (auth,oauth,mcp,api,files,queries,media_reviews,cleanup):
+for router in (auth,oauth,mcp,playlists,api,files,queries,media_reviews,cleanup):
     app.include_router(router)
 
 
@@ -40,7 +41,7 @@ async def protect(request:Request,call_next):
     health_check = request.method == 'GET' and request.url.path == '/healthz'
     valid_host = host == public_host if hosted else host.split(':')[0] in ('127.0.0.1','localhost','testserver')
     expected_origin = ('https://' if hosted else 'http://') + host
-    mcp_transport = request.url.path in ('/mcp','/mcp/register','/mcp/token')
+    mcp_transport = request.url.path in ('/mcp','/mcp/register','/mcp/token','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp','/.well-known/oauth-authorization-server')
     allowed_origin = origin is None or origin == expected_origin or (mcp_transport and origin == 'https://chatgpt.com')
     if not health_check and (not valid_host or not allowed_origin
                              or request.headers.get('sec-fetch-site') == 'cross-site'
@@ -62,6 +63,10 @@ async def protect(request:Request,call_next):
         length = request.headers.get('content-length', '')
         if not length.isdecimal() or int(length)>256*1024:
             return JSONResponse({'detail':'MCP request must have a bounded size of up to 256 KiB'},413)
+    if request.method in ('POST','PUT') and request.url.path.startswith('/api/v1/review-playlists'):
+        length=request.headers.get('content-length','')
+        if not length.isdecimal() or int(length)>512*1024:
+            return JSONResponse({'detail':'Playlist payload exceeds 512 KiB'},413)
     response=await call_next(request)
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'

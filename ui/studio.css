@@ -524,3 +524,42 @@ dialog.media-review{width:min(1200px,96vw);max-width:96vw;max-height:94dvh;paddi
 .shot-row-button.playlist-selected,.shot-cell.playlist-selected{border-color:#a795ff!important;outline:2px solid #9d86ff;outline-offset:-2px;background:rgba(135,109,255,.19)!important}
 .shot-row-button.playlist-selected .shot-check svg{color:#b89bff}
 .shot-scroll.select-mode{user-select:none}
+
+/* Large single-canvas annotation editor: frame cells and on-canvas transforms. */
+dialog.professional-review{width:min(1500px,98vw);max-width:98vw;padding:13px;direction:ltr;background:#20232b;color:#eef0f8}
+.professional-review .review-media{overflow:visible;background:#080b10;border-radius:3px}
+.professional-review .review-media>img,.professional-review .review-media>video{border-radius:3px}
+.professional-review .review-toolbar{gap:6px;padding:6px;margin-bottom:8px;border-radius:6px;background:#2c3039}
+.professional-review .review-toolbar button{padding:6px 9px}
+.professional-review .review-overlay{overflow:visible}
+.professional-review .review-overlay.selection-tool{cursor:default}
+.professional-review .annotation-bounds{stroke:#aebaff;stroke-width:1.7px;stroke-dasharray:4 3;pointer-events:none}
+.professional-review .annotation-grip{stroke:#7897ff;stroke-width:1.5px;fill:white;pointer-events:all}
+.professional-review .annotation-rotate{cursor:grab;fill:#a9b9ff}
+.professional-review .annotation-text-editor{overflow:visible;pointer-events:all;touch-action:auto;user-select:text}
+.professional-review .annotation-text-editor textarea{display:block;width:100%;height:100%;font-family:Vazir,Segoe UI,sans-serif;line-height:1.2;white-space:pre-wrap;overflow-wrap:anywhere;resize:none;outline:1px solid #aebaff;border:0;background:rgba(24,30,45,.13);padding:0;margin:0;box-sizing:border-box;text-align:start;overflow:hidden;user-select:text;touch-action:auto}
+.professional-review .annotation-text-editor textarea:focus{outline:1px solid #aebaff}
+.review-frame-strip{margin:10px 0 3px;padding:5px;border:1px solid #424754;background:#2b2f3a;border-radius:6px}
+.review-strip-header{display:flex;gap:9px;align-items:center;flex-wrap:wrap;font-size:12px}
+.review-strip-header strong{margin-inline-end:auto}
+.review-strip-header button{padding:3px 8px}
+.review-strip-header select{padding:4px;font-size:12px}
+.review-mark-legend{display:inline-flex;align-items:center;gap:5px;color:#e2b2bd}
+.review-mark-legend i{width:11px;height:11px;border-radius:1px;background:#ed3654}
+.review-strip-scroll{position:relative;overflow-x:auto;direction:ltr;margin:5px 0}
+.review-strip-frames{display:grid;gap:1px;background:#353843;padding:1px;width:max-content;min-width:100%}
+.review-strip-frames button{height:25px;min-width:0;padding:0!important;border-radius:0!important;background:#4b5060;color:#cbd1e0;font-size:8px;white-space:nowrap;overflow:hidden;line-height:1;outline:none}
+.review-strip-frames button.tick{background:#676d7a}
+.review-strip-frames button.annotated{background:#eb3555;color:white}
+.review-strip-frames button[aria-current=true]{box-shadow:inset 0 0 0 2px #b2c7ff;background:#8fa9e3;color:#101725}
+.review-strip-frames button.annotated[aria-current=true]{background:#eb3555;color:white;box-shadow:inset 0 0 0 2px #f4f4ff}
+.review-frame-strip>input{display:block;width:100%;margin:3px 0 0;accent-color:#98a8ff}
+.compact-review-player{margin-top:4px;gap:6px}
+.compact-review-player button{padding:5px 8px}
+.review-selected-properties{display:flex;flex-wrap:wrap;gap:10px;align-items:center;border:1px solid #414654;border-radius:6px;padding:7px;margin-top:5px}
+.review-selected-properties label{display:flex;align-items:center;gap:5px;flex:1 1 260px}
+.review-selected-properties input{flex:1}
+.review-footer output{font-variant-numeric:tabular-nums}
+.rw-frames button.marked{background:#eb3555;color:white;box-shadow:none}
+.rw-frames button.marked.current{box-shadow:inset 0 0 0 2px #f4f4ff}
+@media(max-width:760px){dialog.professional-review{width:100vw;max-width:100vw;padding:8px}.professional-review .review-toolbar button,.compact-review-player button{min-height:36px}.review-selected-properties{font-size:12px}.review-strip-frames button{height:32px}}

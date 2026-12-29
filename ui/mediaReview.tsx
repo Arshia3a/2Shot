@@ -1,169 +1,229 @@
 import React,{useEffect,useRef,useState} from 'react'
 import type {Item} from './core'
-type Point={x:number,y:number}
-type Kind='pen'|'arrow'|'rect'|'ellipse'|'text'
+import {boundsFor,fontSizeFor,moveMark,renderMark,resizeMark,rotateMark,rotationTransform,type Kind,type Mark,type Point,type Handle,type Size} from './annotationGeometry'
+import {frameAt,frameSeek,ReviewFrameStrip} from './reviewTimeline'
+import {ReviewAutosave} from './reviewAutosave'
+
 type Tool=Kind|'select'
-type Mark={id:string,kind:Kind,points:Point[],color:string,width:number,text:string,comment:string,time_ms:number|null,frame:number|null,frame_rate:number|null}
-type Overlay={revision:number,fps:number|null,marks:Mark[],version:string|null}
-type Draft={marks:Mark[],fps:number|null}
+type Overlay={revision:number;fps:number|null;marks:Mark[];version:string|null}
+type Draft={marks:Mark[];fps:number|null}
+type Drag={mode:'draw'|'move'|'resize'|'rotate';original:Mark;latest:Mark;start:Point;handle?:Handle}
 const empty:Draft={marks:[],fps:null}
-const clamp=(n:number)=>Math.max(0,Math.min(1,n))
+const clamp=(v:number,lo=0,hi=1)=>Math.max(lo,Math.min(hi,v))
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y)
 const round=(n:number)=>Math.round(n*10000)/10000
 const tools:Tool[]=['select','pen','arrow','rect','ellipse','text']
-const label:Record<Tool,string>={select:'Select / move',pen:'Pen',arrow:'Arrow',rect:'Rectangle',ellipse:'Circle / ellipse',text:'Text'}
+const labels:Record<Tool,string>={select:'Select / move',pen:'Pen',arrow:'Arrow',rect:'Rectangle',ellipse:'Circle / ellipse',text:'Text box'}
 const pad=(n:number,w=2)=>String(n).padStart(w,'0')
-function timecode(ms:number){const t=Math.max(0,Math.round(ms));return pad(Math.floor(t/3600000))+':'+pad(Math.floor(t/60000)%60)+':'+pad(Math.floor(t/1000)%60)+'.'+pad(t%1000,3)}
-function markSeek(m:Mark){return m.frame!==null&&m.frame_rate!==null?(m.frame+.1)*1000/m.frame_rate:(m.time_ms??0)+1}
-function equal(a:Draft,b:Draft){return JSON.stringify(a)===JSON.stringify(b)}
-export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,initialMs,initialTool,initialFps}:{asset:Item,title:string,close:()=>void,canEdit:boolean,reviewDecision?:()=>void, initialMs?:number, initialTool?:Tool, initialFps?:number, request:(path:string,body?:any,method?:string)=>Promise<any>}){
+const timecode=(ms:number)=>{const t=Math.max(0,Math.round(ms));return pad(Math.floor(t/3600000))+':'+pad(Math.floor(t/60000)%60)+':'+pad(Math.floor(t/1000)%60)+'.'+pad(t%1000,3)}
+const markSeek=(m:Mark)=>m.frame!==null&&m.frame_rate!==null?frameSeek(m.frame,m.frame_rate):(m.time_ms??0)+1
+const equal=(a:Draft,b:Draft)=>JSON.stringify(a)===JSON.stringify(b)
+const handles:Handle[]=['nw','n','ne','e','se','s','sw','w']
+
+function HandleBox({mark,size,scale}:{mark:Mark;size:Size;scale:number}){
+ const b=boundsFor(mark,size),x=b.x*size.w,y=b.y*size.h,w=b.w*size.w,h=b.h*size.h
+ const grip=clamp(scale*10,3,100),r=grip/2,rotateOffset=grip*2.8
+ const coordinates=[[x,y],[x+w/2,y],[x+w,y],[x+w,y+h/2],[x+w,y+h],[x+w/2,y+h],[x,y+h],[x,y+h/2]]
+ const top=y>rotateOffset+r,ry=top?y-rotateOffset:y+h+rotateOffset
+ return <g className="annotation-handles" transform={rotationTransform(mark,size)} aria-label="Selected annotation resize and rotation handles">
+  <rect className="annotation-bounds" x={x} y={y} width={w} height={h} fill="none" vectorEffect="non-scaling-stroke"/>
+  <line className="annotation-bounds" x1={x+w/2} y1={top?y:y+h} x2={x+w/2} y2={ry} vectorEffect="non-scaling-stroke"/>
+  {coordinates.map(([cx,cy],i)=><rect key={handles[i]} data-handle={handles[i]} aria-label={'Resize '+handles[i]} className="annotation-grip" style={{cursor:handles[i]+'-resize'}} x={cx-r} y={cy-r} width={grip} height={grip} rx={r*.22} vectorEffect="non-scaling-stroke"/>)}
+  <circle data-handle="rotate" aria-label="Rotate annotation" className="annotation-grip annotation-rotate" cx={x+w/2} cy={ry} r={r*.9} vectorEffect="non-scaling-stroke"/>
+ </g>
+}
+
+export function ReviewCanvas({asset,title,close,canEdit,reviewDecision,request,initialMs,initialTool,initialFps}:{asset:Item;title:string;close:()=>void;canEdit:boolean;reviewDecision?:()=>void;initialMs?:number;initialTool?:Tool;initialFps?:number;request:(path:string,body?:any,method?:string)=>Promise<any>}){
  const video=asset.media_type.startsWith('video/')
- const media=useRef<HTMLVideoElement>(null),dialog=useRef<HTMLDialogElement>(null),svg=useRef<SVGSVGElement>(null)
- const [size,setSize]=useState({w:16,h:9}),[ready,setReady]=useState(false)
- const [doc,setDoc]=useState<Draft>(empty),[base,setBase]=useState<Draft>(empty),[revision,setRevision]=useState(0),[loaded,setLoaded]=useState(false)
+ const media=useRef<HTMLVideoElement>(null),dialog=useRef<HTMLDialogElement>(null),svg=useRef<SVGSVGElement>(null),textarea=useRef<HTMLTextAreaElement>(null)
+ const [size,setSize]=useState<Size>({w:16,h:9}),[scale,setScale]=useState(1),[ready,setReady]=useState(false)
+ const [doc,setDoc]=useState<Draft>(empty),[base,setBase]=useState<Draft>(empty),[loaded,setLoaded]=useState(false)
  const [past,setPast]=useState<Draft[]>([]),[future,setFuture]=useState<Draft[]>([]),[tool,setTool]=useState<Tool>(initialTool||'pen')
- const [color,setColor]=useState('#ff4d61'),[width,setWidth]=useState(.006),[text,setText]=useState(''),[note,setNote]=useState('')
- const [selected,setSelected]=useState<string|null>(null),[drawing,setDrawing]=useState<Mark|null>(null)
- const [playing,setPlaying]=useState(false),[seeking,setSeeking]=useState(false),[ms,setMs]=useState(0),[duration,setDuration]=useState(0)
- const restoreFrame=useRef<number|null>(initialMs??null)
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState(''),[reload,setReload]=useState(0)
- const [fpsInput,setFpsInput]=useState('')
- const drag=useRef<{mark:Mark,point:Point,move:boolean}|null>(null)
- const stateRef=useRef({doc,base,revision,busy,drawing});stateRef.current={doc,base,revision,busy,drawing}
+ const [color,setColor]=useState('#ff4d61'),[width,setWidth]=useState(.006),[selected,setSelected]=useState<string|null>(null)
+ const [drawing,setDrawing]=useState<Mark|null>(null),[textEdit,setTextEdit]=useState<Mark|null>(null)
+ const [playing,setPlaying]=useState(false),[seeking,setSeeking]=useState(false),[ms,setMs]=useState(0),[duration,setDuration]=useState<number>(asset.duration_ms||0)
+ const [busy,setBusy]=useState(false),[closing,setClosing]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState(''),[reload,setReload]=useState(0)
+ const [fpsInput,setFpsInput]=useState(''),restoreFrame=useRef<number|null>(initialMs??null)
+ const drag=useRef<Drag|null>(null),editingText=useRef<Mark|null>(null),alive=useRef(true),loadedRef=useRef(false),revision=useRef(0)
+ const current=useRef<Draft>(empty),saved=useRef<Draft>(empty),pastRef=useRef<Draft[]>([]),futureRef=useRef<Draft[]>([]),timer=useRef<number|null>(null)
+ const path='media-reviews/'+asset.id,url='/api/v1/deliverables/'+asset.id+'/download?inline=true'
+ const reqRef=useRef(request);reqRef.current=request
  const dirty=!equal(doc,base)
- const path='media-reviews/'+asset.id
- const url='/api/v1/deliverables/'+asset.id+'/download?inline=true'
- function adopt(data:Overlay){
-   const d={marks:data.marks,fps:data.fps};const seeded=video&&canEdit&&data.fps===null&&initialFps?{...d,fps:initialFps}:d;setDoc(seeded);setBase(d);setRevision(data.revision);setFpsInput(seeded.fps==null?'':String(seeded.fps));setPast([]);setFuture([]);setSelected(null);setLoaded(true)
+ const queueRef=useRef<ReviewAutosave<Draft>|null>(null)
+ if(!queueRef.current)queueRef.current=new ReviewAutosave(()=>({draft:current.current,base:saved.current,revision:revision.current}),async(payload,rev)=>{
+   if(alive.current){setBusy(true);setStatus('Saving…');setError('')}
+   const r:Overlay=await reqRef.current(path,{revision:rev,fps:payload.fps,marks:payload.marks},'PUT');return r.revision
+ },(payload,rev)=>{
+   revision.current=rev;saved.current=payload;if(alive.current){setBase(payload);setStatus('Saved automatically · revision '+rev)}
+ },e=>{if(alive.current){setError(e instanceof Error?e.message:String(e));setStatus('Changes not saved')}},equal)
+ const queue=queueRef.current
+ function clearTimer(){if(timer.current!==null){window.clearTimeout(timer.current);timer.current=null}}
+ async function flush(){
+   clearTimer();if(!canEdit||!loadedRef.current)return true
+   const ok=await queue.flush();if(alive.current)setBusy(false);return ok
  }
- useEffect(()=>{dialog.current?.showModal();return()=>dialog.current?.close()},[])
- useEffect(()=>{let valid=true;setError('');setLoaded(false)
-   request(path).then((r:Overlay)=>{if(valid){adopt(r);if(video&&initialMs===undefined&&r.marks.length){const mark=r.marks[r.marks.length-1];if(mark.time_ms!==null){const t=markSeek(mark);if(media.current?.readyState)seek(t);else restoreFrame.current=t}}setStatus('Loaded · revision '+r.revision)}}).catch(e=>{if(valid)setError(e.message)})
+ function schedule(){
+   clearTimer();if(!canEdit||!loadedRef.current||queue.failedSave)return
+   timer.current=window.setTimeout(()=>{timer.current=null;void flush()},350)
+ }
+ function apply(next:Draft){current.current=next;setDoc(next);setStatus('Saving automatically…');schedule()}
+ function commit(next:Draft,history=true){
+   if(!canEdit||!loadedRef.current||equal(next,current.current))return
+   if(history){pastRef.current=[...pastRef.current.slice(-59),current.current];futureRef.current=[];setPast(pastRef.current);setFuture([])}
+   apply(next)
+ }
+ function undo(){
+   if(!canEdit||!pastRef.current.length)return
+   const next=pastRef.current[pastRef.current.length-1];futureRef.current=[current.current,...futureRef.current];pastRef.current=pastRef.current.slice(0,-1);setPast(pastRef.current);setFuture(futureRef.current);setSelected(null);apply(next)
+ }
+ function redo(){
+   if(!canEdit||!futureRef.current.length)return
+   const next=futureRef.current[0];pastRef.current=[...pastRef.current,current.current];futureRef.current=futureRef.current.slice(1);setPast(pastRef.current);setFuture(futureRef.current);setSelected(null);apply(next)
+ }
+ function adopt(data:Overlay){
+   const d={marks:data.marks,fps:data.fps},seeded=video&&canEdit&&d.fps===null&&initialFps?{...d,fps:initialFps}:d
+   saved.current=d;current.current=seeded;revision.current=data.revision;queue.reset();setBase(d);setDoc(seeded);setFpsInput(seeded.fps==null?'':String(seeded.fps));pastRef.current=[];futureRef.current=[];setPast([]);setFuture([]);setSelected(null);loadedRef.current=true;setLoaded(true);if(!equal(seeded,d))schedule()
+ }
+ useEffect(()=>{alive.current=true;dialog.current?.showModal();return()=>{alive.current=false;clearTimer();dialog.current?.close()}},[])
+ useEffect(()=>{
+   let valid=true;setError('');setLoaded(false);loadedRef.current=false;clearTimer()
+   reqRef.current(path).then((r:Overlay)=>{if(valid){adopt(r);if(video&&initialMs===undefined&&r.marks.length){const m=r.marks.at(-1)!;if(m.time_ms!==null){const t=markSeek(m);if(media.current?.readyState)seek(t);else restoreFrame.current=t}}setStatus('Saved · revision '+r.revision)}}).catch(e=>{if(valid)setError(e.message)})
    return()=>{valid=false}
  },[path,reload])
- useEffect(()=>{if(!loaded)return
-   let active=true
-   const timer=window.setInterval(async()=>{
-     const st=stateRef.current;if(document.hidden||st.busy||st.drawing||!equal(st.doc,st.base))return
-     try{const r:Overlay=await request(path);const latest=stateRef.current;if(active&&!latest.busy&&!latest.drawing&&equal(latest.doc,latest.base)&&r.revision>latest.revision){adopt(r);setStatus('Synced from another device')}}catch{}
+ useEffect(()=>{if(!loaded)return;let active=true
+   const interval=window.setInterval(async()=>{
+    if(document.hidden||queue.saving||drag.current||editingText.current||!equal(current.current,saved.current))return
+    try{const r:Overlay=await reqRef.current(path);if(active&&!queue.saving&&!drag.current&&!editingText.current&&equal(current.current,saved.current)&&r.revision>revision.current){adopt(r);setStatus('Synced from another device')}}catch{}
    },10000)
-   return()=>{active=false;clearInterval(timer)}
+   return()=>{active=false;window.clearInterval(interval)}
  },[loaded,path])
- useEffect(()=>{const el=media.current;if(!el||!('requestVideoFrameCallback' in el))return
-   let handle=0;let active=true
+ useEffect(()=>{const handle=(e:BeforeUnloadEvent)=>{if(!equal(current.current,saved.current)){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',handle);return()=>window.removeEventListener('beforeunload',handle)},[])
+ useEffect(()=>{const el=svg.current;if(!el)return;const update=()=>{const rect=el.getBoundingClientRect();if(rect.width>0)setScale(size.w/rect.width)};update();const ro=new ResizeObserver(update);ro.observe(el);return()=>ro.disconnect()},[size.w,size.h])
+ useEffect(()=>{const el=media.current;if(!el||typeof el.requestVideoFrameCallback!=='function')return
+   let handle=0,active=true
    const tick:VideoFrameRequestCallback=(_,meta)=>{if(active){setMs(Math.round(meta.mediaTime*1000));handle=el.requestVideoFrameCallback(tick)}}
    handle=el.requestVideoFrameCallback(tick);return()=>{active=false;el.cancelVideoFrameCallback(handle)}
  },[video])
- function commit(next:Draft){if(!canEdit||!loaded||busy||equal(next,doc))return;setPast(p=>[...p.slice(-39),doc]);setDoc(next);setFuture([]);setStatus('Unsaved changes')}
- function undo(){if(!past.length||busy)return;setFuture(f=>[doc,...f]);setDoc(past[past.length-1]);setPast(past.slice(0,-1));setSelected(null)}
- function redo(){if(!future.length||busy)return;setPast([...past,doc]);setDoc(future[0]);setFuture(future.slice(1));setSelected(null)}
- async function save(){
-   if(!loaded||!canEdit||busy||!dirty)return false
-   setBusy(true);setError('')
-   const payload=doc
-   try{const r:Overlay=await request(path,{revision,fps:payload.fps,marks:payload.marks},'PUT');setRevision(r.revision);setBase(payload);setStatus('Saved · revision '+r.revision);return true}
-   catch(e:any){setError(e.message);return false}finally{setBusy(false)}
+ useEffect(()=>{if(textEdit&&textarea.current){textarea.current.focus();textarea.current.setSelectionRange(textarea.current.value.length,textarea.current.value.length)}},[textEdit?.id])
+ function finishText(){editingText.current=null;setTextEdit(null)}
+ async function quit(approval=false){
+   if(closing)return;finishText();setClosing(true);const ok=await flush();setClosing(false)
+   if(ok){close();if(approval)reviewDecision?.()}else setError('Automatic save failed. Your changes are still here. Retry saving, or reload the saved version if you want to discard them.')
  }
- function quit(){if(busy)return;if(dirty&&!window.confirm('Discard unsaved annotation changes?'))return;close()}
- function seek(t:number){const el=media.current;if(!el||!Number.isFinite(t))return;el.pause();const next=Math.max(0,Math.min(Math.max(0,el.duration-.001),t/1000));el.currentTime=next;setMs(Math.round(next*1000))}
- const frame=doc.fps!==null?Math.max(0,Math.round(ms*doc.fps/1000)):null
- function step(n:number){if(!doc.fps||frame===null)return;seek((Math.max(0,frame+n)+.1)*1000/doc.fps)}
- function seekMark(m:Mark){setSelected(m.id);if(m.time_ms!==null)seek(markSeek(m))}
- const visible=(mark:Mark)=>!video||(mark.time_ms!==null&&Math.abs(mark.time_ms-ms)<(mark.frame_rate?500/mark.frame_rate:22))
- function point(e:React.PointerEvent):Point{const r=svg.current!.getBoundingClientRect();return {x:round(clamp((e.clientX-r.left)/r.width)),y:round(clamp((e.clientY-r.top)/r.height))}}
- function start(e:React.PointerEvent<SVGSVGElement>){
-   if(!loaded||!canEdit||busy||!ready||e.button!==0||playing||seeking)return
-   e.preventDefault();const p=point(e)
-   if(tool==='select'){
-     const target=(e.target as Element).closest('[data-mark]');const m=doc.marks.find(a=>a.id===target?.getAttribute('data-mark'))
-     setSelected(m?.id||null);if(!m)return
-     drag.current={mark:m,point:p,move:true};setDrawing(m)
-   }else{
-     if(tool==='text'&&!text.trim()){setError('Enter text before placing a label.');return}
-     if(doc.marks.length>=200){setError('Maximum 200 marks per preview.');return}
-     const m:Mark={id:crypto.randomUUID(),kind:tool,points:tool==='text'?[p]:[p,p],color,width,text:tool==='text'?text.trim():'',comment:note,time_ms:video?ms:null,frame:video?frame:null,frame_rate:video?doc.fps:null}
-     if(tool==='text'){commit({...doc,marks:[...doc.marks,m]});setSelected(m.id);return}
-     drag.current={mark:m,point:p,move:false};setDrawing(m)
+ function seek(t:number){const el=media.current;if(!el||!Number.isFinite(t)||!Number.isFinite(el.duration))return;finishText();setSelected(null);el.pause();const next=clamp(t/1000,0,Math.max(0,el.duration-.001));el.currentTime=next;setMs(Math.round(next*1000))}
+ const total=doc.fps&&duration?Math.max(1,Math.round(duration*doc.fps/1000)):0
+ const frame=doc.fps!==null&&total?frameAt(ms,doc.fps,total):null
+ function step(n:number){if(!doc.fps||frame===null)return;seek(frameSeek(clamp(frame+n,0,total-1),doc.fps))}
+ const visible=(m:Mark)=>!video||(m.time_ms!==null&&(doc.fps?frameAt(m.time_ms,doc.fps,total)===frame:Math.abs(m.time_ms-ms)<22))
+ const selectedMark=doc.marks.find(m=>m.id===selected&&visible(m))
+ function edit(patch:Partial<Mark>){if(selectedMark)commit({...current.current,marks:current.current.marks.map(m=>m.id===selected?{...m,...patch}:m)})}
+ function remove(){if(selectedMark){finishText();commit({...current.current,marks:current.current.marks.filter(m=>m.id!==selected)});setSelected(null)}}
+ useEffect(()=>{
+   const key=(e:KeyboardEvent)=>{const target=e.target as HTMLElement;if(target.closest('input,textarea,select,[contenteditable=true]'))return
+     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}
+     if(video&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)&&doc.fps){e.preventDefault();step(e.key==='ArrowLeft'||e.key==='ArrowDown'?-1:1);return}
+     if((e.key==='Delete'||e.key==='Backspace')&&selectedMark){e.preventDefault();remove()}
+     if(e.key==='Escape'&&selected){e.preventDefault();finishText();setSelected(null)}
    }
-   e.currentTarget.setPointerCapture(e.pointerId)
+   const el=dialog.current;el?.addEventListener('keydown',key);return()=>el?.removeEventListener('keydown',key)
+ },[doc,frame,total,selectedMark,video,closing])
+ function point(e:React.PointerEvent):Point{const r=svg.current!.getBoundingClientRect();return {x:round(clamp((e.clientX-r.left)/r.width)),y:round(clamp((e.clientY-r.top)/r.height))}}
+ function textBox(a:Point,b:Point):Point[]{
+   let x=Math.min(a.x,b.x),y=Math.min(a.y,b.y),w=Math.abs(a.x-b.x),h=Math.abs(a.y-b.y)
+   if(w<.018)w=.28;if(h<.018)h=.10;w=Math.min(w,1);h=Math.min(h,1);x=clamp(x,0,1-w);y=clamp(y,0,1-h)
+   return [{x:round(x),y:round(y)},{x:round(x+w),y:round(y+h)}]
  }
- function move(e:React.PointerEvent<SVGSVGElement>){
-   const d=drag.current;if(!d||!drawing)return
-   const p=point(e);let points=Array.from(drawing.points)
-   if(d.move){
-     const xs=d.mark.points.map(q=>q.x),ys=d.mark.points.map(q=>q.y)
-     const dx=Math.max(-Math.min(...xs),Math.min(1-Math.max(...xs),p.x-d.point.x))
-     const dy=Math.max(-Math.min(...ys),Math.min(1-Math.max(...ys),p.y-d.point.y))
-     points=d.mark.points.map(q=>({x:round(clamp(q.x+dx)),y:round(clamp(q.y+dy))}))
-   }else if(d.mark.kind==='pen'){
-     if(points.length>=900||distance(points[points.length-1],p)<.002)return
-     points.push(p)
-   }else points=[d.point,p]
-   setDrawing({...drawing,points})
+ function beginText(mark:Mark){
+   const b=boundsFor(mark,size),points=mark.points.length===2?mark.points:textBox({x:b.x,y:b.y},{x:b.x+b.w,y:b.y+b.h})
+   const box={...mark,points,font_size:mark.font_size??clamp(fontSizeFor(mark,size)/Math.min(size.w,size.h),.005,.3)}
+   editingText.current=box;setTextEdit(box);setSelected(mark.id);setTool('select')
  }
+ function changeText(value:string){
+   const active=editingText.current;if(!active)return
+   const next={...active,text:value.slice(0,300)};editingText.current=next;setTextEdit(next)
+   const prior=current.current,has=prior.marks.some(m=>m.id===next.id)
+   if(next.text.trim())commit({...prior,marks:has?prior.marks.map(m=>m.id===next.id?next:m):[...prior.marks,next]})
+   else if(has)commit({...prior,marks:prior.marks.filter(m=>m.id!==next.id)})
+ }
+ function start(e:React.PointerEvent<SVGSVGElement>){
+   if(!loaded||!canEdit||!ready||e.button!==0||playing||seeking||closing||editingText.current)return
+   e.preventDefault();const p=point(e),target=e.target as Element
+   const h=target.closest('[data-handle]')?.getAttribute('data-handle') as Handle|'rotate'|null
+   if(h&&selectedMark){
+     drag.current={mode:h==='rotate'?'rotate':'resize',original:selectedMark,latest:selectedMark,start:p,...h==='rotate'?{}:{handle:h}};setDrawing(selectedMark)
+   }else if(tool==='select'){
+     const id=target.closest('[data-mark]')?.getAttribute('data-mark'),m=doc.marks.find(a=>a.id===id&&visible(a));setSelected(m?.id||null);if(!m)return
+     drag.current={mode:'move',original:m,latest:m,start:p};setDrawing(m)
+   }else{
+     if(doc.marks.length>=200){setError('Maximum 200 marks per preview.');return}
+     const m:Mark={id:crypto.randomUUID(),kind:tool,points:[p,p],color,width,text:'',comment:'',rotation:0,time_ms:video?ms:null,frame:video?frame:null,frame_rate:video&&frame!==null?doc.fps:null}
+     setSelected(null);drag.current={mode:'draw',original:m,latest:m,start:p};setDrawing(m)
+   }
+   try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+ }
+ function transform(d:Drag,p:Point):Mark{
+   const m=d.original
+   if(d.mode==='move')return moveMark(m,p.x-d.start.x,p.y-d.start.y,size)
+   if(d.mode==='resize')return resizeMark(m,d.handle!,p,size)
+   if(d.mode==='rotate')return rotateMark(m,d.start,p,size)
+   if(m.kind==='pen'){const points=d.latest.points;if(points.length>=900||distance(points[points.length-1],p)<.002)return d.latest;return {...m,points:[...points,p]}}
+   return {...m,points:[d.start,p]}
+ }
+ function move(e:React.PointerEvent<SVGSVGElement>){const d=drag.current;if(!d)return;d.latest=transform(d,point(e));setDrawing(d.latest)}
  function end(e:React.PointerEvent<SVGSVGElement>){
-   const d=drag.current,m=drawing;drag.current=null;setDrawing(null)
-   if(!d||!m)return
-   if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)
-   if(d.move){commit({...doc,marks:doc.marks.map(x=>x.id===m.id?m:x)});return}
-   if(distance(m.points[0],m.points[m.points.length-1])<.002&&m.points.length<=2)return
-   commit({...doc,marks:[...doc.marks,m]});setSelected(m.id)
+   const d=drag.current;drag.current=null;setDrawing(null);if(!d)return
+   try{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)}catch{}
+   const m=transform(d,point(e))
+   if(d.mode!=='draw'){commit({...current.current,marks:current.current.marks.map(x=>x.id===m.id?m:x)});setSelected(m.id);return}
+   if(m.kind==='text'){
+     const points=textBox(m.points[0],m.points.at(-1)!),h=(points[1].y-points[0].y)*size.h
+     beginText({...m,points,font_size:clamp(h/Math.min(size.w,size.h)*.40,.012,.22)});return
+   }
+   if(distance(m.points[0],m.points.at(-1)!)<.002&&m.points.length<=2)return
+   commit({...current.current,marks:[...current.current.marks,m]});setSelected(m.id);setTool('select')
  }
- const selectedMark=doc.marks.find(m=>m.id===selected)
- function edit(patch:Partial<Mark>){if(selectedMark)commit({...doc,marks:doc.marks.map(m=>m.id===selected?{...m,...patch}:m)})}
- function remove(){if(selectedMark){commit({...doc,marks:doc.marks.filter(m=>m.id!==selected)});setSelected(null)}}
- function render(m:Mark){
-   const w=size.w,h=size.h;const p=m.points.map(q=>({x:q.x*w,y:q.y*h}));const a=p[0],b=p[p.length-1],s=m.width*Math.min(w,h)
-   const common={stroke:m.color,strokeWidth:s,fill:'none',strokeLinecap:'round' as const,strokeLinejoin:'round' as const}
-   let shape:React.ReactNode
-   if(m.kind==='pen')shape=<polyline {...common} points={p.map(q=>q.x+','+q.y).join(' ')}/>
-   else if(m.kind==='rect')shape=<rect {...common} x={Math.min(a.x,b.x)} y={Math.min(a.y,b.y)} width={Math.abs(a.x-b.x)} height={Math.abs(a.y-b.y)}/>
-   else if(m.kind==='ellipse')shape=<ellipse {...common} cx={(a.x+b.x)/2} cy={(a.y+b.y)/2} rx={Math.abs(a.x-b.x)/2} ry={Math.abs(a.y-b.y)/2}/>
-   else if(m.kind==='arrow'){
-     const angle=Math.atan2(b.y-a.y,b.x-a.x),len=Math.max(s*4,Math.min(w,h)*.02)
-     shape=<g><line {...common} x1={a.x} y1={a.y} x2={b.x} y2={b.y}/><polyline {...common} points={[[b.x-len*Math.cos(angle-.55),b.y-len*Math.sin(angle-.55)],[b.x,b.y],[b.x-len*Math.cos(angle+.55),b.y-len*Math.sin(angle+.55)]].map(q=>q.join(',')).join(' ')}/></g>
-   }else shape=<text x={a.x} y={a.y} fill={m.color} fontSize={Math.max(s*5,Math.min(w,h)*.027)} fontWeight="600">{m.text}</text>
-   return <g key={m.id} data-mark={m.id} className={m.id===selected?'review-selected':''}>{shape}</g>
- }
- const rendered=doc.marks.filter(m=>visible(m)&&m.id!==drawing?.id)
- return <dialog className="media-review" ref={dialog} aria-label="Media review" onCancel={e=>{e.preventDefault();quit()}}>
-   <header className="review-header"><div><h2>Media review · {asset.name}</h2><small>{title} · Non-destructive overlay {canEdit?'':'· Read only'}</small></div><button type="button" onClick={quit} disabled={busy}>Close</button></header>
-   <div className="review-toolbar" aria-label="Drawing tools">{tools.map(t=><button type="button" key={t} aria-pressed={tool===t} disabled={!canEdit||!loaded||busy} onClick={()=>{media.current?.pause();setTool(t)}}>{label[t]}</button>)}
-     <label>Color <input aria-label="Pen color" type="color" value={color} onChange={e=>setColor(e.target.value)} disabled={!canEdit}/></label>
-     <label>Width <input aria-label="Pen width" type="range" min=".001" max=".035" step=".001" value={width} onChange={e=>setWidth(e.target.valueAsNumber)} disabled={!canEdit}/></label>
-     <button type="button" disabled={!past.length||busy||!canEdit} onClick={undo}>Undo</button><button type="button" disabled={!future.length||busy||!canEdit} onClick={redo}>Redo</button>
+ const rendered=doc.marks.filter(m=>visible(m)&&m.id!==drawing?.id&&m.id!==textEdit?.id)
+ const activeHandle=drawing&&drag.current?.mode!=='draw'?drawing:selectedMark
+ function render(m:Mark){const b=boundsFor(m,size);return <g key={m.id} data-mark={m.id} onDoubleClick={e=>{if(canEdit&&m.kind==='text'){e.stopPropagation();beginText(m)}}}>
+  <rect transform={rotationTransform(m,size)} x={b.x*size.w} y={b.y*size.h} width={b.w*size.w} height={b.h*size.h} fill="transparent" pointerEvents="all"/>{renderMark(m,size)}</g>}
+ const textBounds=textEdit?boundsFor(textEdit,size):null
+ const textPixel=textEdit?fontSizeFor(textEdit,size):0
+ return <dialog className="media-review professional-review" ref={dialog} aria-label="Media review" onCancel={e=>{e.preventDefault();void quit()}}>
+   <header className="review-header"><div><h2>Media review · {asset.name}</h2><small>{title} · Non-destructive overlay {canEdit?'':'· Read only'}</small></div><button type="button" onClick={()=>void quit()} disabled={closing}>Close</button></header>
+   <div className="review-toolbar" aria-label="Drawing tools">{tools.map(t=><button type="button" key={t} aria-pressed={tool===t} disabled={!canEdit||!loaded||closing} onClick={()=>{finishText();media.current?.pause();setTool(t);if(t!=='select')setSelected(null)}}>{labels[t]}</button>)}
+     <label>Color <input aria-label="Pen color" type="color" value={selectedMark?.color||color} onChange={e=>{setColor(e.target.value);if(selectedMark)edit({color:e.target.value})}} disabled={!canEdit}/></label>
+     <label>Width <input aria-label="Pen width" type="range" min=".001" max=".035" step=".001" value={selectedMark?.width||width} onChange={e=>{setWidth(e.target.valueAsNumber);if(selectedMark)edit({width:e.target.valueAsNumber})}} disabled={!canEdit}/></label>
+     <button type="button" disabled={!past.length||!canEdit||closing} onClick={undo} title="Ctrl+Z">Undo</button><button type="button" disabled={!future.length||!canEdit||closing} onClick={redo} title="Ctrl+Shift+Z / Ctrl+Y">Redo</button>
+     {selectedMark&&<><button type="button" onClick={remove} disabled={!canEdit}>Delete mark</button>{selectedMark.kind==='text'&&<button type="button" onClick={()=>beginText(selectedMark)} disabled={!canEdit}>Edit text</button>}</>}
    </div>
-   <div className="review-layout"><section className="review-view">
+   <section className="review-view review-canvas-view">
      <div className="review-media" style={{aspectRatio:size.w+'/'+size.h,width:'min(100%, '+(62*size.w/size.h)+'dvh)'}}>
-     {video?<video ref={media} src={url} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});setDuration(v.duration*1000);setReady(true);if(restoreFrame.current!==null){seek(restoreFrame.current);restoreFrame.current=null}}} onSeeking={()=>setSeeking(true)} onPlay={()=>{setPlaying(true);setSelected(null)}} onPause={()=>{setPlaying(false);if(typeof media.current!.requestVideoFrameCallback!=='function')setMs(Math.round(media.current!.currentTime*1000))}} onSeeked={e=>{setSeeking(false);if(typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(Math.round(e.currentTarget.currentTime*1000))}} onTimeUpdate={e=>{if(typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(Math.round(e.currentTarget.currentTime*1000))}} onError={()=>setError('Preview could not load. Close and reopen to refresh the signed link.')}/>:<img src={url} alt={asset.name} onLoad={e=>{setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight});setReady(true)}} onError={()=>setError('Preview could not load. Close and reopen to refresh the signed link.')}/>}
-     <svg ref={svg} viewBox={'0 0 '+size.w+' '+size.h} className={'review-overlay '+(canEdit&&!playing?'editable':'')} aria-label="Annotation layer" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={()=>{drag.current=null;setDrawing(null)}}>{rendered.map(render)}{drawing&&render(drawing)}</svg>
+     {video?<video ref={media} src={url} playsInline preload="auto" onLoadedMetadata={e=>{const v=e.currentTarget;setSize({w:v.videoWidth||16,h:v.videoHeight||9});setDuration(v.duration*1000);setReady(true);if(restoreFrame.current!==null){seek(restoreFrame.current);restoreFrame.current=null}}} onSeeking={()=>setSeeking(true)} onPlay={()=>{finishText();setPlaying(true);setSelected(null)}} onPause={()=>{setPlaying(false);if(typeof media.current!.requestVideoFrameCallback!=='function')setMs(Math.round(media.current!.currentTime*1000))}} onSeeked={e=>{setSeeking(false);if(typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(Math.round(e.currentTarget.currentTime*1000))}} onTimeUpdate={e=>{if(typeof e.currentTarget.requestVideoFrameCallback!=='function')setMs(Math.round(e.currentTarget.currentTime*1000))}} onError={()=>setError('Preview could not load. Close and reopen to refresh the signed link.')}/>:<img src={url} alt={asset.name} onLoad={e=>{setSize({w:e.currentTarget.naturalWidth,h:e.currentTarget.naturalHeight});setReady(true)}} onError={()=>setError('Preview could not load. Close and reopen to refresh the signed link.')}/>}
+     <svg ref={svg} viewBox={'0 0 '+size.w+' '+size.h} className={'review-overlay '+(canEdit&&!playing?'editable':'')+(tool==='select'?' selection-tool':'')} aria-label="Annotation layer" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={()=>{drag.current=null;setDrawing(null)}}>
+      {rendered.map(render)}{drawing&&drawing.kind!=='text'&&render(drawing)}
+      {drawing&&drawing.kind==='text'&&drag.current?.mode==='draw'&&<rect x={Math.min(drawing.points[0].x,drawing.points[1].x)*size.w} y={Math.min(drawing.points[0].y,drawing.points[1].y)*size.h} width={Math.abs(drawing.points[1].x-drawing.points[0].x)*size.w} height={Math.abs(drawing.points[1].y-drawing.points[0].y)*size.h} fill="none" className="annotation-bounds" vectorEffect="non-scaling-stroke"/>}
+      {drawing&&drawing.kind==='text'&&drag.current?.mode!=='draw'&&render(drawing)}
+      {canEdit&&!playing&&!textEdit&&activeHandle&&(drawing?drag.current?.mode!=='draw':true)&&<HandleBox mark={activeHandle} size={size} scale={scale}/>}
+      {textEdit&&textBounds&&<g transform={rotationTransform(textEdit,size)}><foreignObject x={textBounds.x*size.w} y={textBounds.y*size.h} width={Math.max(1,textBounds.w*size.w)} height={Math.max(1,textBounds.h*size.h)} className="annotation-text-editor" onPointerDown={e=>e.stopPropagation()}>
+       <textarea ref={textarea} aria-label="Edit text on image" dir="auto" lang={/[\u0600-\u06ff]/.test(textEdit.text)?'fa':'en'} maxLength={300} value={textEdit.text} style={{fontSize:textPixel+'px',color:textEdit.color,fontFamily:'Vazir, Segoe UI, sans-serif'}} onChange={e=>changeText(e.target.value)} onBlur={finishText} onKeyDown={e=>{if(e.key==='Escape'||(e.key==='Enter'&&(e.ctrlKey||e.metaKey))){e.preventDefault();e.stopPropagation();finishText()}}} placeholder="Type here…"/>
+      </foreignObject></g>}
+     </svg>
      </div>
-     {video&&<div className="review-player">
+     {video&&<><ReviewFrameStrip duration={duration} fps={doc.fps} ms={ms} marks={doc.marks} seek={seek}/>
+      <div className="review-player compact-review-player">
        <button type="button" onClick={()=>playing?media.current?.pause():media.current?.play().catch(()=>setError('Playback unavailable'))} disabled={!ready}>{playing?'Pause':'Play'}</button>
        <button type="button" onClick={()=>step(-1)} disabled={!ready||!doc.fps}>Previous frame</button><button type="button" onClick={()=>step(1)} disabled={!ready||!doc.fps}>Next frame</button>
-       <input aria-label="Video time" type="range" min="0" max={Math.max(1,duration)} step="1" value={Math.min(ms,duration)} disabled={!ready} onChange={e=>seek(e.target.valueAsNumber)}/>
        <output>{timecode(ms)} {frame!==null&&' · Frame '+frame} / {timecode(duration)}</output>
-       <label>Source FPS (CFR) <input aria-label="Source frame rate" type="number" min="1" max="120" step="any" placeholder="e.g. 25" value={fpsInput} disabled={!canEdit||busy} onChange={e=>setFpsInput(e.target.value)} onBlur={()=>{const n=fpsInput===''?null:Number(fpsInput);if(n!==null&&(!Number.isFinite(n)||n<1||n>120)){setError('Frame rate must be 1–120.');setFpsInput(doc.fps==null?'':String(doc.fps));return}commit({...doc,fps:n})}}/></label>
-       {doc.fps!==null?<label>Go to frame <input aria-label="Go to frame" type="number" min="0" step="1" value={frame??0} onChange={e=>seek((e.target.valueAsNumber+.1)*1000/doc.fps!)}/></label>:<small>Set the actual constant frame rate to enable frame stepping. Timestamps use the presented media time.</small>}
-       <small>Variable-frame-rate clips use presentation time; frame numbers/steps require constant FPS.</small>
-     </div>}
-   </section><aside className="review-sidebar">
-     <label>New mark comment<textarea value={note} maxLength={2000} onChange={e=>setNote(e.target.value)} disabled={!canEdit}/></label>
-     {tool==='text'&&<label>Label text<input value={text} maxLength={300} onChange={e=>setText(e.target.value)} disabled={!canEdit}/></label>}
-     <h3>Annotations ({doc.marks.length})</h3>
-     <div className="review-mark-list">{doc.marks.map(m=><button type="button" key={m.id} aria-pressed={selected===m.id} onClick={()=>seekMark(m)}><span style={{background:m.color}} className="review-swatch"/>{label[m.kind]} {video&&m.time_ms!==null?' · '+timecode(m.time_ms):''}<small>{m.comment||m.text||'—'}</small></button>)}</div>
-     {selectedMark&&<div className="review-edit"><h3>Edit selected mark</h3><label>Comment<textarea disabled={!canEdit||busy} key={selectedMark.id+'comment'} defaultValue={selectedMark.comment} maxLength={2000} onBlur={e=>edit({comment:e.target.value})}/></label>
-       {selectedMark.kind==='text'&&<label>Text<input disabled={!canEdit||busy} key={selectedMark.id+'text'} defaultValue={selectedMark.text} maxLength={300} onBlur={e=>{if(e.target.value.trim())edit({text:e.target.value.trim()})}}/></label>}
-       <label>Mark color <input type="color" disabled={!canEdit||busy} value={selectedMark.color} onChange={e=>edit({color:e.target.value})}/></label>
-       <label>Mark width <input type="range" min=".001" max=".035" step=".001" disabled={!canEdit||busy} value={selectedMark.width} onChange={e=>edit({width:e.target.valueAsNumber})}/></label>
-       {video&&selectedMark.time_ms!==null&&<small>Timecode: {timecode(selectedMark.time_ms)} {selectedMark.frame!==null&&' · Frame '+selectedMark.frame+' @ '+selectedMark.frame_rate+' fps'}</small>}
-       <button type="button" disabled={!canEdit||busy} onClick={remove}>Delete mark</button>
-     </div>}
-   </aside></div>
+       <label>Source FPS (CFR) <input aria-label="Source frame rate" type="number" min="1" max="120" step="any" placeholder="e.g. 24" value={fpsInput} disabled={!canEdit} onChange={e=>setFpsInput(e.target.value)} onBlur={()=>{const n=fpsInput===''?null:Number(fpsInput);if(n!==null&&(!Number.isFinite(n)||n<1||n>120)){setError('Frame rate must be 1–120.');setFpsInput(doc.fps==null?'':String(doc.fps));return}commit({...current.current,fps:n})}}/></label>
+       {doc.fps!==null&&<label>Go to frame <input aria-label="Go to frame" type="number" min="0" max={Math.max(0,total-1)} step="1" value={frame??0} onChange={e=>seek(frameSeek(e.target.valueAsNumber,doc.fps!))}/></label>}
+      </div></>}
+   </section>
+   {selectedMark&&!textEdit&&<div className="review-selected-properties"><strong>{labels[selectedMark.kind]}</strong><label>Comment <input aria-label="Selected mark comment" value={selectedMark.comment} maxLength={2000} onChange={e=>edit({comment:e.target.value})}/></label>{selectedMark.kind==='text'&&<small>Double-click the box to type; drag a handle to resize.</small>}<small>Drag round handle to rotate · Ctrl+Z Undo</small></div>}
    {error&&<p role="alert" className="error">{error}</p>}
-   <footer className="review-footer"><output role="status">{dirty?'Unsaved changes':status||'Loading…'}</output><button type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved local changes and reload saved annotations?'))setReload(v=>v+1)}}>Reload saved</button>
-     <button type="button" className="primary" disabled={!dirty||!loaded||busy||!canEdit} onClick={save}>{busy?'Saving…':'Save annotations'}</button>
-     {reviewDecision&&<button type="button" disabled={busy||!loaded} onClick={async()=>{if(dirty&&!(await save()))return;close();reviewDecision()}}>Revision / final approval</button>}
+   <footer className="review-footer"><output role="status">{queue.failedSave?'Changes not saved':busy||dirty?'Saving automatically…':status||'Loading…'}</output>
+     {queue.failedSave&&<><button type="button" onClick={()=>{queue.reset();void flush()}}>Retry automatic save</button><button type="button" disabled={busy} onClick={()=>{if(window.confirm('Discard unsaved local changes and reload saved annotations?')){finishText();setReload(v=>v+1)}}}>Reload saved</button></>}
+     {reviewDecision&&<button type="button" disabled={closing||!loaded} onClick={()=>void quit(true)}>Revision / final approval</button>}
    </footer>
  </dialog>
 }
